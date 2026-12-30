@@ -50,6 +50,16 @@ export function range(values: ArrayLike<number>, from = 0): readonly [number, nu
   return [low, high];
 }
 
+/** Places of a long series that are drawn. The last one is always among them, because the number
+ * beside the curve is about it. */
+export function thin(count: number, most: number): readonly number[] {
+  const step = Math.max(1, Math.floor(count / most));
+  const list = [];
+  for (let i = 0; i < count - 1; i += step) list.push(i);
+  list.push(count - 1);
+  return list;
+}
+
 /** Draws the curve and returns what stands there now, as the start of the next change. */
 export function drawCurve(
   stage: Stage,
@@ -112,14 +122,16 @@ export function drawCurve(
   x.fillRect(cut - 1, 0, 2, h);
 
   // More points than pixels cannot be seen, so long series are thinned out.
-  const step = Math.max(1, Math.floor(count / 1500));
-  const points = Math.floor((count - 1) / step) + 1;
+  const kept = thin(count, 1500);
+  const points = kept.length;
+  const at = (i: number) => kept[i] ?? 0;
+  const half = thin(count, 750);
   if (view.now !== view.claimed && Math.abs(claimedEnd - nowEnd) > 0.01)
     line(
       x,
-      Math.floor((points + 1) / 2),
-      (i) => X(i * 2 * step),
-      (i) => Y(view.claimed[i * 2 * step] ?? 1),
+      half.length,
+      (i) => X(half[i] ?? 0),
+      (i) => Y(view.claimed[half[i] ?? 0] ?? 1),
       INK,
       1.5,
       [5, 4],
@@ -127,7 +139,14 @@ export function drawCurve(
   const old = from !== null && from.length === count ? from : view.now;
   const shown = part >= 1 ? view.now : view.now.map((value, i) => (old[i] ?? value) + (value - (old[i] ?? value)) * part);
   const thick = small ? 2.75 : 3.5;
-  line(x, points, (i) => X(i * step), (i) => Y(shown[i * step] ?? 1), MARK, thick);
+  line(
+    x,
+    points,
+    (i) => X(at(i)),
+    (i) => Y(shown[at(i)] ?? 1),
+    MARK,
+    thick,
+  );
   if (fresh !== null) {
     const length = Math.max(2, Math.round(fresh.length * (view.growing ? part : 1)));
     line(x, length, Z, (i) => Y(fresh[i] ?? 1), MARK, thick);

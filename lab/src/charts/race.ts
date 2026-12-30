@@ -1,4 +1,5 @@
 import type { RaceResult } from "../engine/api.ts";
+import { range } from "./curve.ts";
 import { ball, DAWN, INK, MARK, type Stage, SUN } from "./stage.ts";
 
 /*
@@ -26,7 +27,14 @@ export interface Layout {
   readonly high: number;
 }
 
-export function layout(w: number, h: number, look: RaceLook, most: number): Layout {
+/** The smallest and the largest return of any rule at any time of a race. */
+export function extent({ old, fresh }: RaceResult): readonly [number, number] {
+  const [a, b] = [range(old.capital), range(fresh.capital)];
+  return [Math.min(a[0], b[0]) - 1, Math.max(a[1], b[1]) - 1];
+}
+
+/** `ends` are the smallest and the largest return that have to find a place. */
+export function layout(w: number, h: number, look: RaceLook, [least, most]: readonly [number, number]): Layout {
   const small = w < 1100;
   const side = small ? 16 : Math.max(56, (w - 1440) / 2 + 56);
   return {
@@ -39,8 +47,8 @@ export function layout(w: number, h: number, look: RaceLook, most: number): Layo
     line: small ? (look === "paths" ? h - 44 : h * 0.5 - 20) : 432,
     band: small ? 40 : 54,
     // On wide screens the axis leaves room for the words on the left. No return can be under -100 %.
-    low: small || look === "paths" ? -0.8 : -1.7,
-    high: Math.max(1.65, most * 1.08),
+    low: small || look === "paths" ? (least < -0.8 ? -1 : -0.8) : -1.7,
+    high: Math.max(1.65, most * 1.02),
   };
 }
 

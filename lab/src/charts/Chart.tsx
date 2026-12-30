@@ -11,9 +11,11 @@ interface Props {
   readonly change?: unknown;
   /** Milliseconds of a change. 0 shows the new state at once, as with reduced motion. */
   readonly time?: number;
+  /** What stands here belongs to settings of before. */
+  readonly busy?: boolean;
 }
 
-export function Chart({ draw, label, className = "", layers = 1, change, time = 0 }: Props) {
+export function Chart({ draw, label, className = "", layers = 1, change, time = 0, busy = false }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const latest = useRef(draw);
   const part = useRef(1);
@@ -71,7 +73,7 @@ export function Chart({ draw, label, className = "", layers = 1, change, time = 
   }, []);
 
   return (
-    <div className={`chart ${className}`} role="img" aria-label={label} ref={box}>
+    <div className={`chart ${className}`} role="img" aria-label={label} aria-busy={busy} ref={box}>
       <canvas aria-hidden="true" />
       {layers === 2 && <canvas aria-hidden="true" />}
       <div className="tags" aria-hidden="true" />

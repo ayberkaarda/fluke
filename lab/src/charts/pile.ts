@@ -24,12 +24,14 @@ export function reach(values: ArrayLike<number>, value: number): readonly [numbe
   const sorted = Float64Array.from(values).sort();
   const most = Math.max(sorted[Math.floor(sorted.length * 0.99)] ?? 0, value * 1.06, 2);
   const steps = [2, 3, 5, 10, 20, 50, 100, 1000];
-  return [-0.8, steps.find((step) => most <= step) ?? most];
+  return [(sorted[0] ?? 0) < -0.8 || value < -0.8 ? -1 : -0.8, steps.find((step) => most <= step) ?? most];
 }
 
 export interface Dots {
   readonly x: Float64Array;
   readonly y: Float64Array;
+  /** Markets that lie beyond the right end. They get no dot, because it would stand at a wrong place. */
+  readonly beyond: number;
   /** The market that each dot stands for, so that the columns fill up from all sides at once. */
   readonly of: Uint32Array;
 }
@@ -37,8 +39,11 @@ export interface Dots {
 export function place(values: ArrayLike<number>, w: number, scale: Scale, room: number): Dots {
   const columns = Math.floor(w / scale.pitch);
   const heights = new Int32Array(columns + 1);
-  const size = values.length;
-  const of = Uint32Array.from({ length: size }, (_, i) => (size % 7919 === 0 ? i : (i * 7919) % size));
+  const all = values.length;
+  const of = Uint32Array.from({ length: all }, (_, i) => (all % 7919 === 0 ? i : (i * 7919) % all)).filter(
+    (market) => (values[market] ?? 0) <= scale.high,
+  );
+  const size = of.length;
   const x = new Float64Array(size);
   const y = new Float64Array(size);
   for (let i = 0; i < size; i++) {
@@ -50,7 +55,7 @@ export function place(values: ArrayLike<number>, w: number, scale: Scale, room: 
     heights[column] = (heights[column] ?? 0) + 1;
   }
   const up = Math.min(scale.pitch, room / Math.max(1, ...heights));
-  return { x, y: y.map((value) => value * up), of };
+  return { x, y: y.map((value) => value * up), of, beyond: all - size };
 }
 
 /** Ticks that fit into the width, always with 0. */
@@ -66,6 +71,8 @@ export function ticks(scale: Scale, w: number): readonly number[] {
 export interface PileWords {
   readonly rule: string;
   readonly pct: (share: number) => string;
+  /** Says how many markets lie beyond the end of the axis. */
+  readonly beyond: (count: number, end: string) => string;
 }
 
 /** `value` is the rule in question, or null as long as there is none. */
@@ -107,7 +114,15 @@ export function drawPile(
     x.fillRect(at - 1.5, 26, 3, base - 26);
     ball(x, at, base + 1, small ? 9 : 12);
   }
+  // The words about the rest stand on top of the last columns.
+  const top = dots.y.reduce((most, y, i) => ((dots.x[i] ?? 0) > w - 130 ? Math.max(most, y) : most), 0);
   words([
+    dots.beyond > 0 && {
+      x: w,
+      anchor: 1,
+      y: Math.max(24, base - top - 34),
+      text: text.beyond(dots.beyond, text.pct(high)),
+    },
     at !== null && { x: at, anchor: 0.5, y: 4, text: text.rule, look: "mark" },
     ...marks
       .filter((tick) => at === null || Math.abs(scale.X(tick) - at) > (small ? 30 : 40))
