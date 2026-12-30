@@ -46,7 +46,8 @@ def inspect(bars: Bars, calendar: Calendar) -> list[Finding]:
     """List missing bars and price jumps."""
     step = usual_step(bars)
     distance = np.diff(bars.time)
-    limit = LONG_WEEKEND if calendar is Calendar.WORKDAYS else step
+    workdays = calendar is Calendar.WORKDAYS
+    limit = LONG_WEEKEND if workdays else step
     found = [
         Finding(
             kind=FindingKind.MISSING_BARS,
@@ -55,6 +56,17 @@ def inspect(bars: Bars, calendar: Calendar) -> list[Finding]:
         )
         for i in np.flatnonzero(distance > limit)
     ]
+    if workdays:
+        days = bars.time.astype("datetime64[D]")
+        missing = np.busday_count(days[:-1], days[1:]) - 1
+        found += [
+            Finding(
+                kind=FindingKind.MISSING_DAYS,
+                time=moment(bars.time[i]),
+                detail=f"{missing[i]} weekdays without a bar follow; they may be holidays",
+            )
+            for i in np.flatnonzero((missing > 0) & (distance <= limit))
+        ]
     moves = np.abs(np.diff(np.log(bars.close)))
     moving = moves[moves > 0]
     if len(moving) > 0:

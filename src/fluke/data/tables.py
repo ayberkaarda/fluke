@@ -61,10 +61,9 @@ class TableError(DataError):
 
 def read_csv(path: Path, name: str | None = None) -> Market:
     """Read prices with a header line. `time` or `date` and `close` are required."""
-    size = path.stat().st_size
-    if size > MAX_BYTES:
-        raise DataError(f"The file has {size} bytes, allowed are {MAX_BYTES}")
-    content = path.read_bytes()
+    with path.open("rb") as file:
+        # The file may grow while it is read, so the reading itself is limited.
+        content = file.read(MAX_BYTES + 1)
     bars, findings = parse(content)
     span = (bars.time[-1] - bars.time[0]) / YEAR
     return Market(
@@ -78,6 +77,8 @@ def read_csv(path: Path, name: str | None = None) -> Market:
 
 def parse(content: bytes) -> tuple[Bars, list[Finding]]:
     """Read the content of a CSV file."""
+    if len(content) > MAX_BYTES:
+        raise DataError(f"The file is larger than {MAX_BYTES} bytes")
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as error:
@@ -134,9 +135,7 @@ class _Problems:
 
 def _records(text: str) -> Iterator[tuple[int, list[str]]]:
     """The records with the number of their line. Empty lines are left out."""
-    first = text.split("\n", 1)[0]
-    separator = ";" if first.count(";") > first.count(",") else ","
-    reader = csv.reader(_short_lines(text), delimiter=separator, strict=True)
+    reader = csv.reader(_short_lines(text), delimiter=_separator(text), strict=True)
     while True:
         try:
             record = next(reader)
@@ -146,6 +145,20 @@ def _records(text: str) -> Iterator[tuple[int, list[str]]]:
             raise TableError([Problem(reader.line_num, f"broken CSV ({error})")]) from None
         if record:
             yield reader.line_num, [value.strip() for value in record]
+
+
+def _separator(text: str) -> str:
+    """The one with which the header names a time and a close, or else a comma."""
+    header = text[: MAX_LINE + 1].split("\n", 1)[0].rstrip("\r")
+    for separator in (",", ";"):
+        try:
+            names = next(csv.reader([header], delimiter=separator), [])
+        except csv.Error:
+            continue  # The reader of the whole file names the line.
+        titles = {name.strip().lower() for name in names}
+        if "close" in titles and not titles.isdisjoint(TIME_NAMES):
+            return separator
+    return ";" if ";" in header and "," not in header else ","
 
 
 def _short_lines(text: str) -> Iterable[str]:

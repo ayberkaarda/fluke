@@ -15,6 +15,13 @@ type Times = NDArray[np.datetime64]
 
 COLUMNS: Final = ("open", "high", "low", "close", "volume")
 MAX_BARS: Final = 2_000_000
+MIN_PRICE: Final = 1e-100
+MAX_PRICE: Final = 1e100
+MAX_MOVE: Final = 1000.0
+"""A close is at most this many times the one before, or this part of it. Within these limits no
+return rounds to a total loss and no metric of the engine overflows."""
+MAX_VOLUME: Final = 1e100
+MAX_BARS_PER_YEAR: Final = 1_000_000
 
 
 class DataError(ValueError):
@@ -81,21 +88,34 @@ def _first(flags: Flags) -> int:
     return int(np.argmax(flags))
 
 
+_OUTSIDE: Final = f"is not a price from {MIN_PRICE:g} to {MAX_PRICE:g}"
+
+
+def _is_price(values: Floats) -> Flags:
+    """NaN is no price."""
+    return (values >= MIN_PRICE) & (values <= MAX_PRICE)
+
+
 def wrong_values(
     open_: Floats, high: Floats, low: Floats, close: Floats, volume: Floats
 ) -> list[tuple[Flags, str]]:
     """Which bars break a rule, with the reason, for every rule."""
-    found: list[tuple[Flags, str]] = [
-        (~(np.isfinite(close) & (close > 0)), "the close is not a positive number")
-    ]
+    found: list[tuple[Flags, str]] = [(~_is_price(close), f"the close {_OUTSIDE}")]
     for name, values in (("open", open_), ("high", high), ("low", low)):
-        bad = ~np.isnan(values) & ~(np.isfinite(values) & (values > 0))
-        found.append((bad, f"the {name} is not a positive number"))
-    bad = ~np.isnan(volume) & ~(np.isfinite(volume) & (volume >= 0))
-    found.append((bad, "the volume is negative or not a number"))
+        found.append((~np.isnan(values) & ~_is_price(values), f"the {name} {_OUTSIDE}"))
+    bad = ~np.isnan(volume) & ~((volume >= 0) & (volume <= MAX_VOLUME))
+    found.append((bad, f"the volume is not a number from 0 to {MAX_VOLUME:g}"))
     # Comparisons with NaN are false, so an unknown value breaks no rule.
     outside = (low > high) | (open_ > high) | (close > high) | (open_ < low) | (close < low)
     found.append((outside, "open or close is not between low and high"))
+    usable = np.where(_is_price(close), close, np.nan)
+    move = np.concatenate([[1.0], usable[1:] / usable[:-1]])
+    found.append(
+        (
+            (move > MAX_MOVE) | (move < 1 / MAX_MOVE),
+            f"the close is more than {MAX_MOVE:g} times the one before, or less than that part",
+        )
+    )
     return found
 
 
@@ -103,6 +123,8 @@ class FindingKind(StrEnum):
     """What can be odd about prices that are still usable."""
 
     MISSING_BARS = "missing-bars"
+    MISSING_DAYS = "missing-days"
+    """Weekdays without a bar. Most of them are holidays."""
     DUPLICATE = "duplicate"
     PRICE_JUMP = "price-jump"
     MISSING_VALUE = "missing-value"
@@ -140,8 +162,10 @@ class Truth:
 
     description: str
     """The settings that made the market, as JSON."""
-    sharpe: float
-    """Annual Sharpe ratio of the planted signal before costs, or 0 if there is none."""
+    sharpe: float | None
+    """Annual Sharpe ratio before costs that a follower of the planted signal expects, or 0 if
+    there is no signal to follow. None if the answer holds only on average over many worlds, as
+    for a real market in another order."""
     signal: Floats | None = None
     """The planted signal of each bar. It is known at the close of the bar."""
 
@@ -162,8 +186,8 @@ class Market:
     truth: Truth | None = None
 
     def __post_init__(self) -> None:
-        if not (np.isfinite(self.bars_per_year) and self.bars_per_year > 0):
-            raise DataError("The number of bars per year is not a positive number")
+        if not 0 < self.bars_per_year <= MAX_BARS_PER_YEAR:
+            raise DataError(f"The bars per year are not between 0 and {MAX_BARS_PER_YEAR}")
         signal = None if self.truth is None else self.truth.signal
         if signal is not None and len(signal) != len(self.bars):
             raise DataError("The planted signal does not have one value for each bar")

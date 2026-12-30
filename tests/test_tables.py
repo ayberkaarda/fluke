@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from fluke.data import tables
@@ -55,6 +55,27 @@ def test_reads_the_usual_ways_to_write_a_time(value: str) -> None:
     assert bars.time[1] == np.datetime64("2024-01-02")
 
 
+def test_limits_the_content_wherever_it_comes_from(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tables, "MAX_BYTES", 10)
+    with pytest.raises(DataError, match="larger than 10"):
+        parse(rows("2024-01-01,1", "2024-01-02,2"))
+
+
+@pytest.mark.parametrize("header", ['date,close,"a;b;c;d"', 'date;close;"a,b,c"'])
+def test_finds_the_separator_by_the_columns(header: str) -> None:
+    separator = header[4]
+    lines = [separator.join((f"2024-01-0{i}", str(i), "x")) for i in (1, 2)]
+    bars, _ = parse(rows(*lines, header=header))
+    np.testing.assert_array_equal(bars.close, [1, 2])
+
+
+def test_refuses_moves_that_no_price_makes() -> None:
+    assert problems(rows("2024-01-01,1", "2024-01-02,1001", "2024-01-03,1")) == [
+        "line 3: the close is more than 1000 times the one before, or less than that part",
+        "line 4: the close is more than 1000 times the one before, or less than that part",
+    ]
+
+
 def test_names_every_problem_with_its_line() -> None:
     content = rows(
         "2024-01-01,1",
@@ -86,8 +107,8 @@ def test_names_prices_that_cannot_be() -> None:
         header=header,
     )
     assert problems(content) == [
-        "line 3: the close is not a positive number",
-        "line 5: the volume is negative or not a number",
+        "line 3: the close is not a price from 1e-100 to 1e+100",
+        "line 5: the volume is not a number from 0 to 1e+100",
         "line 3: open or close is not between low and high",
         "line 4: open or close is not between low and high",
     ]
@@ -148,7 +169,7 @@ def test_limits_size_and_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(TableError, match="line 4: there are more than 2 rows"):
         read_csv(file)
     monkeypatch.setattr(tables, "MAX_BYTES", 10)
-    with pytest.raises(DataError, match="allowed are 10"):
+    with pytest.raises(DataError, match="larger than 10"):
         read_csv(file)
 
 
@@ -161,6 +182,7 @@ def test_limits_size_and_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         ),
     )
 )
+@example(b"\r\x00")
 def test_any_content_gives_bars_or_an_explanation(content: bytes) -> None:
     with contextlib.suppress(DataError):
         bars, _ = parse(content)
@@ -200,6 +222,22 @@ def test_a_weekend_is_no_gap_in_prices_of_workdays_but_a_week_is() -> None:
     assert [finding.kind for finding in inspect(bars, Calendar.WORKDAYS)] == [
         FindingKind.MISSING_BARS
     ]
+
+
+def test_a_missing_weekday_is_listed() -> None:
+    _, findings = parse(rows("2024-01-01,1", "2024-01-02,2"))
+    assert findings == []
+    days = np.array(["2024-01-01", "2024-01-02", "2024-01-04", "2024-01-05", "2024-01-09"])
+    bars = Bars.from_closes(days.astype("datetime64[us]"), np.array([1.0, 1.01, 1, 1.01, 1]))
+    found = inspect(bars, guess_calendar(bars))
+    assert [(finding.kind, finding.time.day) for finding in found] == [
+        (FindingKind.MISSING_DAYS, 2),
+        (FindingKind.MISSING_DAYS, 5),
+    ]
+    assert found[0].detail == "1 weekdays without a bar follow; they may be holidays"
+
+
+def test_steps_of_one_day_with_weekends_are_continuous() -> None:
     assert guess_calendar(from_closes(*range(1, 10)).bars) is Calendar.CONTINUOUS
 
 
@@ -216,6 +254,9 @@ def test_knows_times_before_1970() -> None:
         ({"close": [1.0, 1.0]}, "column close"),
         ({"time": ["2024-01-01", "2024-01-01", "2024-01-02"]}, "Bar 1 is not later"),
         ({"time": ["2024-01-01", "NaT", "2024-01-02"]}, "Bar 1 has no time"),
+        ({"close": [1.0, 1.0, 1e-4]}, "Bar 2: the close is more than 1000"),
+        ({"close": [1.0, 1.0, 1e101]}, "Bar 2: the close is not a price"),
+        ({"volume": [1.0, np.inf, 1.0]}, "Bar 1: the volume"),
         ({"high": [9.0, 9.0, 0.5]}, "Bar 2: open or close"),
         ({"open": [9.0, np.inf, 1.0]}, "Bar 1: the open"),
     ],
