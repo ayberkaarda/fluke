@@ -44,9 +44,14 @@ This ends where the page ends. Whoever loads it again starts with an empty list,
 
 ## How the two engines are compared
 
-`studies/golden.py` asks the Python package questions and writes them to `golden` with the answers: random numbers, five worlds, 43 rules in each of them, positions of any size, a total loss before and in the new data, the tests, the detector, the new data, whole studies with several questions to one ledger, and CSV files. Beside these chosen questions there are 309 random ones in 130 studies, half about made-up worlds and half about files with ties, flat stretches, jumps and very few rows. Each study gets an engine of its own, as in a page that was just loaded. The browser engine has to give the same answers. This runs in Node.js, and in Chromium and Firefox with the built and minified code. Whole studies go through the worker, like those of the page. On the other side, a Python test fails if the files are not what the package would write now.
+`studies/golden.py` asks the Python package questions and writes them to `golden` with the answers: random numbers, five worlds, 43 rules in each of them, positions of any size, a total loss before and in the new data, the tests, the detector, the new data, whole studies with several questions to one ledger, and CSV files. Beside these chosen questions there are 323 random ones in 130 studies, half about made-up worlds and half about files with ties, flat stretches, jumps and very few rows. Each study gets an engine of its own, as in a page that was just loaded. The browser engine has to give the same answers. This runs in Node.js, and in Chromium and Firefox with the built and minified code. Whole studies go through the worker, like those of the page. On the other side, a Python test fails if the files are not what the package would write now.
 
-Commands: `uv run python -m studies.golden` writes the files, `just e2e` compares.
+| Command | What it does | In `just check` and CI |
+|---|---|---|
+| `just lab`, `just e2e` | the browser engine answers every question of every file, in Node.js and in both browsers | all of it |
+| `just python`, `just bounds` | the package answers the chosen questions and the first 8 of the 130 random studies again | all of it |
+| `just golden` | the package answers everything again, which takes minutes | no. Run it after a change to the package that may change a result |
+| `uv run python -m studies.golden` | writes the files | no |
 
 **To the last bit** the same are:
 
@@ -66,7 +71,7 @@ This works because both languages compute with the same 64-bit numbers and the s
 - skewness, kurtosis and the length of the blocks (powers; Python also takes the covariances from a Fourier transform and the browser from their definition);
 - the closes of a world, because one normal number in some thousands comes from the tail and needs a logarithm. The volumes are exponentials.
 
-On the development computer, 16,860 values are the same to the last bit as they have to be. Of 20,111 others, 19,535 are the same in Chromium and 19,531 in Firefox, and the largest difference is 3e-14.
+On the development computer, 17,047 values are the same to the last bit as they have to be. Of 20,225 others, 19,643 are the same in Chromium and 19,642 in Firefox, and the largest difference is 1.1e-13.
 
 A decision could turn out differently if a number lay within such a distance of its threshold. The golden cases have none, and nothing else excludes it.
 

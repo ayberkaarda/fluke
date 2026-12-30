@@ -17,7 +17,7 @@ function next({ kind, rows }: Recipe, t: number, last: number, u: number, v: num
     case "jumps":
       return last * (1 + move) * (v > 0.01 ? 1 : v < 0.005 ? 300 : 1 / 300);
     case "turns":
-      return t % 2 ? 101 : 100;
+      return last * (t % 2 ? 1.01 : 0.99);
     case "trend":
       return last * (1.002 + move);
     case "flat":

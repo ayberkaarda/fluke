@@ -1,10 +1,12 @@
 """Loads a strategy from a Python file of the user."""
 
 import contextlib
+import importlib.machinery
 import importlib.util
 import io
 import sys
 from pathlib import Path
+from types import CodeType
 from typing import Final, cast
 
 from fluke.engine.run import Strategy, StrategyError, variants_of
@@ -13,13 +15,28 @@ from fluke.strategies.rules import SingleRule
 MODULE: Final = "_fluke_user_strategy"
 
 
+class _Source(importlib.machinery.SourceFileLoader):
+    """Compiles the file each time.
+
+    Python would take the compiled code of an earlier run if the file has the same length and was
+    changed in the same second. A trial would then be counted and judged with the old code.
+    """
+
+    def get_code(self, fullname: str) -> CodeType:
+        path = self.get_filename(fullname)
+        code: CodeType = self.source_to_code(self.get_data(path), path)
+        return code
+
+
 def load_strategy(file: Path) -> Strategy:
     """Run the file, with all rights of the user, and take what it defines.
 
     This is no sandbox. What the file prints is dropped. Files next to it can be imported at its
     top, but not later from inside of a function. Each call starts with nothing in memory.
     """
-    spec = importlib.util.spec_from_file_location(MODULE, file.resolve())
+    place = file.resolve()
+    loader = _Source(MODULE, str(place)) if place.suffix == ".py" else None
+    spec = importlib.util.spec_from_file_location(MODULE, place, loader=loader)
     if spec is None or spec.loader is None:
         raise StrategyError(f"{file} is not a Python file")
     module = importlib.util.module_from_spec(spec)
@@ -27,12 +44,15 @@ def load_strategy(file: Path) -> Strategy:
     folder = file.resolve().parent
     sys.path.insert(0, str(folder))  # Files next to it can be imported.
     before = set(sys.modules)
+    # The same holds for the files next to it, so nothing compiled is left there.
+    keeps, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             spec.loader.exec_module(module)
     except (Exception, SystemExit) as error:
         raise StrategyError(f"{file} failed: {type(error).__name__}: {error}") from error
     finally:
+        sys.dont_write_bytecode = keeps
         with contextlib.suppress(ValueError):  # The file may have changed the path itself.
             sys.path.remove(str(folder))
         # Another strategy may have another file with the same name next to it.

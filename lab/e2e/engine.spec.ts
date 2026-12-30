@@ -12,7 +12,7 @@ let page: Page;
 const trouble: string[] = [];
 
 // The comparisons take seconds, and many times that on a busy computer.
-test.describe.configure({ mode: "serial", timeout: 240_000 });
+test.describe.configure({ mode: "serial", timeout: 900_000 });
 test.beforeAll(async ({ browser }, info) => {
   const address = String(info.config.metadata["parity"]);
   page = await browser.newPage();
@@ -72,6 +72,7 @@ test("one changed golden value is noticed, wherever it is", async () => {
   const files = structuredClone(golden) as Open<Golden>;
   files.studies[2]!.audits[5]!.answer.trials++;
   expect((await studies(files)).wrongs).toBe(1);
+  files["random-studies"] = files["random-studies"].slice(0, 5); // All of them were compared above.
   files["random-studies"][0]!.audits[0]!.answer.trials++;
   expect((await randomStudies(files)).wrongs).toBe(1);
 });

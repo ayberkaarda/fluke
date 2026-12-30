@@ -588,6 +588,8 @@ def _without_the_future(
         if not np.isnan(sharpe_ratios(honest.returns)[0]):
             after = _estimate(record(honest.returns[0]), year)
             says = f"With only the bars that were known at each moment, {after.value:.2f} is left."
+    if np.isnan(sharpe_ratios(free.returns)[chosen]):
+        return ()  # It earned the same at every bar, so there is no ratio to start from.
     before = _estimate(record(free.returns[chosen]), year)
     return (Step(name=StepName.LOOK_AHEAD, before=before, after=after, says=says),)
 

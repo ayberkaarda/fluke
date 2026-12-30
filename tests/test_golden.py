@@ -2,6 +2,8 @@
 
 import json
 import math
+import os
+from typing import cast
 
 import pytest
 from pydantic import BaseModel
@@ -36,10 +38,24 @@ def difference(expected: object, found: object, place: str = "") -> str | None:
     return next((found for pair in pairs if (found := difference(pair[1], pair[2], pair[0]))), None)
 
 
-@pytest.mark.parametrize("name", golden.FILES)
+def kept(name: str) -> list[object]:
+    """What a golden file says."""
+    text = (golden.FOLDER / f"{name}.json").read_text(encoding="utf-8")
+    return cast("list[object]", json.loads(text))
+
+
+@pytest.mark.parametrize("name", sorted(golden.FILES.keys() - {"random-studies"}))
 def test_the_golden_vectors_are_what_the_package_says(name: str) -> None:
-    kept = json.loads((golden.FOLDER / f"{name}.json").read_text(encoding="utf-8"))
-    assert difference(kept, json.loads(golden.code(name))) is None
+    assert difference(kept(name), json.loads(golden.code(name))) is None
+
+
+def test_the_random_studies_are_what_the_package_says() -> None:
+    """The first ones, as all take minutes: `just golden` makes them all."""
+    count = golden.RANDOM if os.environ.get("FLUKE_GOLDEN") == "all" else 8
+    given = kept("random-studies")
+    assert len(given) == golden.RANDOM
+    found = json.loads(json.dumps(golden.plain(golden.random_studies(count))))
+    assert difference(given[:count], found) is None
 
 
 def test_a_difference_is_noticed() -> None:
