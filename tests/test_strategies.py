@@ -1,3 +1,4 @@
+import os
 import statistics
 import sys
 from pathlib import Path
@@ -174,3 +175,22 @@ def test_says_what_is_wrong_with_a_file(tmp_path: Path, text: str, message: str)
     file.write_text(text)
     with pytest.raises(StrategyError, match=message):
         load_strategy(file)
+
+
+@pytest.mark.parametrize("changed", ["mine.py", "helper.py"])
+def test_a_quick_change_of_the_same_length_is_seen(tmp_path: Path, changed: str) -> None:
+    (tmp_path / "helper.py").write_text("SIDE = 1.0\n", encoding="utf-8")
+    mine = tmp_path / "mine.py"
+    mine.write_text(
+        "import numpy as np\nfrom helper import SIDE\n"
+        "def signal(bars):\n    return np.full(len(bars), SIDE * 1.0)\n",
+        encoding="utf-8",
+    )
+    seen = []
+    for _ in range(2):
+        for file in (mine, tmp_path / "helper.py"):
+            os.utime(file, (1_000_000_000, 1_000_000_000))  # Both versions in the same second.
+        seen.append(float(load_strategy(mine).signals(BARS, 0, 1)[0, 0]))
+        text = (tmp_path / changed).read_text(encoding="utf-8")
+        (tmp_path / changed).write_text(text.replace("1.0", "0.5"), encoding="utf-8")
+    assert seen == [1.0, 0.5]

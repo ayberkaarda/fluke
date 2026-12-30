@@ -11,10 +11,11 @@ uv run fluke data synthetic --weather clusters --signal momentum --sharpe 1.5
 uv run fluke data csv prices.csv
 uv run fluke data french
 uv run fluke check my_strategy.py
+uv run fluke run my_strategy.py --market prices.parquet --ledger study.ledger --fee 0.001 --spread 0.0005 --slippage 0.1
 uv run fluke bench
 ```
 
-Synthetic markets with a known answer, prices of your own from a CSV file, daily returns of US industries for local use, a tested engine with costs, a ledger that counts every variant before its result is known, and a detector for signals that use the future. `check` runs your file with all your rights, without a sandbox. [Markets](docs/methods/markets.md), [engine](docs/methods/engine.md), [ledger](docs/methods/ledger.md) and [detector](docs/methods/leakage.md) say what they do and where they are weak. [Results](docs/results.md) has the measured speed.
+Synthetic markets with a known answer, prices of your own from a CSV file, daily returns of US industries for local use, a tested engine with costs, a ledger that counts every variant before its result is known, a detector for signals that use the future, and a verdict: consistent with luck, or not explained by luck alone. `check` and `run` run your file with all your rights, without a sandbox. [Markets](docs/methods/markets.md), [engine](docs/methods/engine.md), [ledger](docs/methods/ledger.md), [detector](docs/methods/leakage.md), [statistics](docs/methods/statistics.md) and [verdict](docs/methods/verdict.md) say what they do and where they are weak. [Results](docs/results.md) has the measured speed and how often the verdict is wrong.
 
 ## Development
 

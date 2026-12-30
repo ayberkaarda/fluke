@@ -15,9 +15,11 @@ import pytest
 import fluke
 from fluke.compiled import Floats
 from fluke.data.bars import Bars, Market
+from fluke.data.synthetic import Weather, World, market
 from fluke.engine import CostModel, Metrics, StrategyError, backtest
 from fluke.engine.run import UnauditedSignals
 from fluke.honesty import ledger as ledgers
+from fluke.honesty.dependence import group_sums
 from fluke.honesty.ledger import Ledger, LedgerError
 from fluke.strategies import CoinFlips, Momentum
 from tests.worlds import COSTS, FREE, from_closes
@@ -42,10 +44,10 @@ def test_a_variant_is_on_the_disk_before_its_result(
     measure = fluke.engine.run._measured
     counted = []
 
-    def measured(signals: Floats, returns: Floats, rates: Floats, per_year: float) -> Metrics:
+    def measured(*arguments: Floats, keep: bool = False) -> tuple[Metrics, Floats, Floats]:
         # Another reader sees the entry, so it is not only in the memory of this one.
-        counted.append((len(signals), Ledger(file).trials()))
-        return measure(signals, returns, rates, per_year)
+        counted.append((len(arguments[0]), Ledger(file).trials()))
+        return measure(*arguments, keep=keep)  # type: ignore[arg-type]
 
     monkeypatch.setattr("fluke.engine.run._measured", measured)
     monkeypatch.setattr("fluke.engine.run.BLOCK_BYTES", 8 * 50 * 4)
@@ -64,8 +66,8 @@ from fluke.honesty.ledger import Ledger
 from fluke.strategies import CoinFlips
 from tests.worlds import COSTS, from_closes
 measure = run._measured
-run._measured = lambda signals, *rest: (
-    os._exit(9) if len(signals) == 3 else measure(signals, *rest)
+run._measured = lambda signals, *rest, **more: (
+    os._exit(9) if len(signals) == 3 else measure(signals, *rest, **more)
 )
 run.backtest(from_closes(1, 2, 3, 2), CoinFlips(3, 1, 0), COSTS, Ledger(Path(sys.argv[1])))
 """
@@ -99,10 +101,10 @@ def test_no_public_way_to_a_result_goes_around_the_ledger(file: Path) -> None:
             if not inspect.isfunction(value):
                 continue
             signature = inspect.signature(value)
-            if re.search(r"\b(Metrics|Results)\b", str(signature.return_annotation)):
+            if re.search(r"\b(Metrics|Results|FinalResults)\b", str(signature.return_annotation)):
                 givers.add(value.__name__)
                 assert signature.parameters["ledger"].default is inspect.Parameter.empty
-    assert givers == {"backtest"}
+    assert givers == {"backtest", "open_final_period"}
 
 
 def test_without_a_working_ledger_there_is_no_result(file: Path) -> None:
@@ -116,7 +118,7 @@ def test_without_a_working_ledger_there_is_no_result(file: Path) -> None:
 def test_what_counts_as_the_same_variant(file: Path) -> None:
     ledger = Ledger.new(file)
     first = backtest(PRICES, Momentum((1, 2, 3)), COSTS, ledger)
-    assert (first.trials, first.trials_in_market, first.entry.number) == (3, 3, 1)
+    assert (first.trials, first.trials_in_market, first.entry.number) == (3, 3, 2)
     # Again, with other costs, under another name, and with another last signal: nothing new.
     rows = Momentum((1,)).signals(PRICES.bars, 0, 1).copy()
     rows[0, -1] *= -1
@@ -127,7 +129,7 @@ def test_what_counts_as_the_same_variant(file: Path) -> None:
     # Another market, also one bar more of the same, counts anew.
     longer = Market("made-up", PRICES.bars[:49], 252, PRICES.origin)
     other = backtest(longer, Momentum((1,)), COSTS, ledger)
-    assert (other.trials, other.trials_in_market, other.entry.number) == (5, 1, 5)
+    assert (other.trials, other.trials_in_market, other.entry.number) == (5, 1, 10)
     assert ledger.trials() == Ledger(file).trials() == 5
     assert ledger.trials(PRICES.bars.fingerprint()) == 4
 
@@ -197,12 +199,13 @@ def test_waits_only_so_long_for_another_program(
 @pytest.mark.parametrize(
     ("command", "message"),
     [
-        ("DELETE FROM entries WHERE number = 3", "the last entries are missing"),
+        ("DELETE FROM entries WHERE number = 6", "the last entries are missing"),
         ("DELETE FROM entries WHERE number = 2", "entry 2 is missing"),
         ("DELETE FROM entries", "the last entries are missing"),
         ("UPDATE entries SET facts = replace(facts, 'momentum', 'other')", "entry 1 was changed"),
         ("UPDATE entries SET trials = zeroblob(32) WHERE number = 2", "entry 2 was changed"),
         ("UPDATE entries SET trials = zeroblob(0) WHERE number = 3", "entry 3 was changed"),
+        ("UPDATE entries SET data = zeroblob(260) WHERE number = 4", "entry 4 was changed"),
         ("PRAGMA user_version = 9", "not a ledger of this version"),
         ("DROP TABLE entries", "cannot be used"),
     ],
@@ -319,7 +322,90 @@ def test_costs_of_a_result_are_in_its_entry(file: Path) -> None:
         PRICES, Momentum((1,)), CostModel(fee=0.5, spread=0, slippage=0), Ledger.new(file)
     )
     with closing(sqlite3.connect(file)) as connection:
-        facts, digest = connection.execute("SELECT facts, digest FROM entries").fetchone()
+        facts, _ = connection.execute("SELECT facts, digest FROM entries").fetchone()
+        digest = connection.execute("SELECT digest FROM entries WHERE number = 2").fetchone()[0]
     assert "0.5" in facts
     assert '"bars_per_year": 252.0' in facts
     assert digest.hex() == result.entry.digest
+
+
+def test_keeps_what_every_variant_reached(file: Path) -> None:
+    prices = market(World(weather=Weather.CLUSTERS, bars=1001, seed=0))
+    ledger, rule = Ledger.new(file), Momentum((2, 5, 9))
+    costs = COSTS.model_dump_json()
+    backtest(prices, rule, FREE, ledger)
+    for model in (COSTS, CostModel(fee=0.01, spread=0, slippage=0), COSTS):
+        results = backtest(prices, rule, model, ledger, keep_returns=True)
+    assert results.returns is not None
+    (found,) = Ledger(file).measured(costs).values()
+    assert (found.keys, found.missing) == (results.trial_keys, 0)
+    np.testing.assert_allclose(found.sums, group_sums(results.returns), atol=1e-7)
+    np.testing.assert_allclose(found.deviations, results.returns.std(axis=1, ddof=1), rtol=1e-6)
+    # With other costs there is nothing, so the last ones that were not free are taken.
+    (other,) = ledger.measured("").values()
+    assert (other.sums.sum(axis=1) < found.sums.sum(axis=1)).all()
+    with closing(sqlite3.connect(file)) as connection:
+        sizes = [row[0] for row in connection.execute("SELECT length(data) FROM entries")]
+    marks = 8 * len(prices.bars.marks())
+    # The bars once, and each result once, with 65 numbers of 4 bytes.
+    assert sizes == [marks, 780, 0, 780, 0, 780, 0, 0]
+
+
+def test_only_written_variants_can_have_results(file: Path) -> None:
+    ledger = Ledger.new(file)
+    with pytest.raises(ValueError, match="Only variants"):
+        ledger.measure(
+            market="m", market_key="k", costs="{}", trials=[bytes(32)], rows=np.zeros((1, 65))
+        )
+
+
+def test_the_same_bars_are_noticed_by_their_content(file: Path) -> None:
+    whole = market(World(weather=Weather.CLUSTERS, bars=1001, seed=0)).bars
+    other = market(World(weather=Weather.CLUSTERS, bars=1001, seed=1)).bars
+    ledger = Ledger.new(file)
+    adjusted = Bars.from_closes(whole.time[:600], whole.close[:600] / 7)
+    ledger.record(
+        market="m", market_key="k", strategy="s", first=0, costs="{}", bars_per_year=252,
+        trials=[bytes(32)], marks=adjusted.marks(),
+    )  # fmt: skip
+
+    def known(bars: Bars) -> float:
+        return ledger.open_final(
+            market="x", market_key="y", strategy="s", variant=0, marks=bars.marks()
+        ).known
+
+    assert known(whole[599:700]) == 0
+    assert known(whole[549:650]) == 0.5
+    assert known(other[100:300]) == 0
+    assert known(whole[640:740]) == pytest.approx(59 / 99), "an earlier final period counts, too"
+
+
+def test_a_long_market_keeps_a_part_of_its_marks(file: Path) -> None:
+    marks = np.random.default_rng(0).integers(0, 2**64, 300_000, dtype=np.uint64)
+    every, kept = ledgers._thinned(marks)
+    assert every == 8
+    assert len(kept) <= ledgers.MOST_MARKS
+    ledger = Ledger.new(file)
+    for name, part in (("a", marks), ("b", marks[:10])):
+        ledger.record(
+            market=name, market_key=name, strategy="s", first=0, costs="{}", bars_per_year=252,
+            trials=[bytes(32)], marks=part,
+        )  # fmt: skip
+    seen = ledger.open_final(
+        market="x", market_key="y", strategy="s", variant=0, marks=marks[-1000:]
+    )
+    assert seen.known == 1
+    assert not seen.is_new
+    with pytest.raises(ValueError, match="says nothing"):
+        ledger.close_final(seen, market_key="a", trial=bytes(32), value=0.01)
+
+
+def test_knows_its_own_entries(tmp_path: Path) -> None:
+    one, two = (Ledger.new(tmp_path / name) for name in ("one", "two"))
+    first = backtest(PRICES, Momentum((1,)), COSTS, one).entry
+    backtest(PRICES, Momentum((2,)), COSTS, two)
+    assert one.holds(first)
+    assert Ledger(one.path).holds(first)
+    assert not two.holds(first)
+    assert not one.holds(ledgers.Entry(0, first.digest))
+    assert not one.holds(ledgers.Entry(99, first.digest))

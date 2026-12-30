@@ -25,8 +25,10 @@ from fluke.engine.run import (
     StrategyError,
     blocks,
     checked_signals,
+    checksums,
     variants_of,
 )
+from fluke.honesty.identity import strategy_key
 
 CUTS: Final = 100
 TOLERANCE: Final = 1e-9
@@ -76,6 +78,13 @@ class LeakReport:
 
     outcome: Outcome
     strategy: str
+    strategy_key: str
+    """Checksum of the code and the settings."""
+    market_key: str
+    """Checksum of the prices."""
+    trial_keys: tuple[bytes, ...]
+    """Checksum of the signals of each variant. With the two above, the report belongs to exactly
+    one strategy with its settings in one market."""
     variants: int
     bars: int
     runs: int
@@ -171,16 +180,18 @@ def look_for_leaks(
     count = variants_of(strategy)
     if len(bars) < 3 or cuts < 1:
         raise ValueError("The detector needs at least 3 bars and 1 cut")
-    runs = _Runs(fresh or _copies(strategy), count, bars)
+    runs = _Runs(fresh or copies(strategy), count, bars)
     places = _places(bars, cuts, seed)
     leaks: list[Leak] = []
     changes = unrepeatable = 0
+    identity, keys = strategy_key(strategy), list[bytes]()
     with redirect_stdout(io.StringIO()):
         for first, last in blocks(count, len(bars)):
-            found, steady, moves = _look(runs, first, last, places, seed)
+            found, steady, moves, new = _look(runs, first, last, places, seed)
             leaks += found
             unrepeatable += int(np.count_nonzero(~steady))
             changes += moves
+            keys += new
     if leaks:
         outcome = Outcome.LEAK
     elif unrepeatable:
@@ -190,6 +201,9 @@ def look_for_leaks(
     return LeakReport(
         outcome=outcome,
         strategy=strategy.name,
+        strategy_key=identity,
+        market_key=bars.fingerprint(),
+        trial_keys=tuple(keys),
         variants=count,
         bars=len(bars),
         runs=runs.count,
@@ -206,8 +220,10 @@ def look_for_leaks(
 
 def _look(
     runs: _Runs, first: int, last: int, places: list[int], seed: int
-) -> tuple[list[Leak], Flags, int]:
-    """The leaks of some variants, which of them repeat themselves, and how often they change."""
+) -> tuple[list[Leak], Flags, int, list[bytes]]:
+    """The leaks of some variants, which of them repeat themselves, how often they change, and the
+    checksums of their signals.
+    """
     bars, n = runs.bars, len(runs.bars)
     # Short series first. Only this helps against a memory that cannot be reset.
     shorter: tuple[int, Floats] | None = None
@@ -244,10 +260,10 @@ def _look(
     for _ in range(REPEATS if (suspected & steady).any() else 1):
         steady &= _same(full, runs.whole(first, last)[0], tolerance)
     found = _collected(changes, tolerance, suspected & steady, first)
-    return found, steady, int(np.count_nonzero(np.diff(full)))
+    return found, steady, int(np.count_nonzero(np.diff(full))), checksums(full)
 
 
-def _copies(strategy: Strategy) -> Callable[[], Strategy]:
+def copies(strategy: Strategy) -> Callable[[], Strategy]:
     """Copies of a strategy in its present state, or the same one again if it cannot be copied."""
     try:
         kept = copy.deepcopy(strategy)

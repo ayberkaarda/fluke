@@ -19,7 +19,7 @@ There is no option for the shift ([ADR 0001](../adr/0001-position-on-the-next-ba
 | `unchecked` | nobody has looked for look-ahead |
 | `uncheckable` | the signals came as an array without their rule (`UnauditedSignals`, for tests and known answers), so nobody can look |
 
-The [look-ahead detector](leakage.md) is a separate step, and its answer is not written into the result yet. No verdict may be built on such a result without saying so.
+The [look-ahead detector](leakage.md) is a separate step. A [verdict](verdict.md) needs its report, tied to the result by checksums, and refuses everything else.
 
 Signals that are not numbers from −1 to 1 are an error that names the variant and the bar.
 

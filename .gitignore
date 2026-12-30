@@ -14,3 +14,7 @@ node_modules/
 # Prices from real markets stay on the computer that downloaded them.
 /data/
 *.parquet
+# A ledger knows the returns of its markets.
+*.ledger
+# Unfinished results of long calculations.
+/studies/runs/
