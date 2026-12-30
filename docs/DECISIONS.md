@@ -13,6 +13,10 @@ Small choices that are cheap to reverse. Larger ones are in [docs/adr](adr).
 | 2026-12-30 | No function takes a path to a model file | LightGBM 4.7.0 can write outside its memory when it reads a crafted model. Fluke only uses models that it trained in the same run |
 | 2026-12-30 | `time` is the opening of a bar, and values that a source does not give are NaN | Sources name bars by their opening, and a guessed value would be a silent repair |
 | 2026-12-30 | The planted signal adds a constant expected return, independent of the volatility of the moment | The Sharpe ratio of its follower is then exact in every world and not an approximation |
+| 2026-12-30 | Settings for which the stated truth of a synthetic market would not hold are refused | All error rates rest on this truth. A warning would be overlooked |
+| 2026-12-30 | A null world has an unknown Sharpe ratio, not 0 | Only the average over many null worlds is known |
+| 2026-12-30 | Prices from 1e-100 to 1e100 and moves up to 1,000 times are the only ones that are accepted | One check at the door instead of special cases in every formula |
+| 2026-12-30 | Signals are computed with one Numba thread | The same result with 1 and 12 threads matters more than the time it takes |
 | 2026-12-30 | Synthetic markets have no drift | Without it, "no signal" means that no rule can expect to earn anything, also one that is always long |
 | 2026-12-30 | Slippage uses the volatility of the last 20 returns | It has to be known at the trade, and one month of daily bars is a common length |
 | 2026-12-30 | Prices of real markets cannot be stored inside of a Git repository | A rule that the code enforces is not forgotten |

@@ -12,6 +12,15 @@ with *r*(*t* + 1) = close(*t* + 1) / close(*t*) − 1 and *p*(−1) = 0. The sig
 
 There is no option for the shift ([ADR 0001](../adr/0001-position-on-the-next-bar.md)). A strategy gets the bars in memory that cannot be made writable, and it does not get the true answer of a synthetic market.
 
+**The engine guards the shift, and nothing else.** A strategy sees the whole series. If it computes the signal of a bar from the next close, the engine pays out the gain and notices nothing. Every result therefore has a field `audit`:
+
+| `audit` | Meaning |
+|---|---|
+| `unchecked` | nobody has looked for look-ahead |
+| `uncheckable` | the signals came as an array without their rule (`UnauditedSignals`, for tests and known answers), so nobody can look |
+
+No verdict may be built on such a result without saying so.
+
 Signals that are not numbers from −1 to 1 are an error that names the variant and the bar.
 
 ## Costs
@@ -25,9 +34,9 @@ Signals that are not numbers from −1 to 1 are an error that names the variant 
 | Metric | Definition |
 |---|---|
 | Total return | final capital / first capital − 1 |
-| Annual return | the constant yearly return with the same final capital |
+| Annual return | the constant yearly return with the same final capital. The engine stores its logarithm, because the return of a short, steep series can exceed all numbers; it is then shown as infinite |
 | Annual volatility | standard deviation of net (divisor *n* − 1) · √(bars per year) |
-| Sharpe ratio | mean of net / standard deviation of net · √(bars per year); undefined if net does not vary |
+| Sharpe ratio | mean of net / standard deviation of net · √(bars per year); undefined if net varies less than 1e-14, which is the rounding of the prices |
 | Largest drawdown | largest loss from a peak of the capital, divided by the peak |
 | Annual turnover | sum of all changes of position per year |
 | Exposure | mean of \|*p*\| |
@@ -39,11 +48,12 @@ If a bar loses all capital, the result is −100 %, and nothing happens after th
 
 ## How it is checked
 
-- A second engine in plain Python, written from the definitions with whole curves and exact sums, gives the same values: relative difference at most 1e-8 on random short markets with extreme moves, 1e-9 on markets with 1,500 bars.
+- A second engine in plain Python gives the same values. It computes with 60 decimal digits and uses other formulas where there are any: capital instead of logarithms, the mean square instead of running deviations, all pairs of peak and trough instead of a running peak. It shares the definitions above, so a wrong definition would not show. The relative difference is at most 1e-8 on random short markets with extreme moves, 1e-9 on markets with 1,500 bars.
+- A small case is computed on paper with fractions.
 - Properties on random markets: more costs never increase the final capital, no position gives no result, and other prices in the future change no past signal and no past cost.
-- 1 and 12 threads give the same bits, and so does another number of variants in memory. Every variant is computed by one thread.
+- 1 and 12 threads give the same bits, and so does another number of variants in memory. Every variant is computed by one thread. The signals of a strategy are computed while Numba is limited to one thread, because the rounding of a sum over several threads depends on their number. Threads that a strategy starts by other means are outside of this promise.
 - `just bounds` runs all tests with bounds checks in the compiled code. The loops then use one thread, because Numba loses errors from inside a parallel loop.
-- By hand: with the shift of one bar removed, 29 tests fail; with a slippage that sees the next bar, 6 fail.
+- By hand: with the shift of one bar removed, or with a slippage that sees the next bar, tests fail.
 
 ## Known weaknesses
 
