@@ -554,9 +554,11 @@ KINDS: Final = ("ticks", "still", "jumps", "turns", "trend", "flat", "leap")
 
 def _file(made: Json) -> tuple[Market, int]:
     """A market as the lab makes it of a file: the last 40 % are new, if they are enough."""
-    first = np.datetime64("2001-01-01")
     closes = recipe(made["kind"], made["seed"], made["rows"]).tolist()
-    text = "date,close\n" + "".join(f"{first + t},{close!r}\n" for t, close in enumerate(closes))
+    days = np.arange(len(closes)) + np.datetime64("2001-01-01")
+    text = "date,close\n" + "".join(
+        f"{day},{close!r}\n" for day, close in zip(days, closes, strict=True)
+    )
     bars, _ = tables.parse(text.encode())
     years = float((bars.time[-1] - bars.time[0]) / tables.YEAR)
     whole = Market(
