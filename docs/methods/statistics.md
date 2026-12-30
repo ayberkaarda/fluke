@@ -49,6 +49,7 @@ The same paper, appendix A.3, equations 8 and 9: with *M* trials and the average
 - **Weakness:** the paper calls this an interpolation between two extremes. For trials in a few tight groups it gives far too many independent ones: two groups of 500 near copies each, unrelated to each other, count as about 500 and not as 2. The error is on the strict side.
 - **Choice, copies:** variants with the same signals, or with the same position in another size, are one trial. The correlation is the one of the sums of 64 groups of neighbouring returns, which the ledger keeps.
 - **Choice, trials of other rules:** *V* and *ρ* come from the variants that are judged. Other rules and other markets in the ledger add the number of independent trials that they are worth, and then *V* is at least the variance of pure luck, 1/(*n* − 1). Their own spread is not used, as it may come from their costs or their skill.
+- **Weakness, several markets:** the trials of other markets are added as if the markets had nothing in common. Markets that move together, like industries of one country, are then counted too often, which errs towards "consistent with luck". The reality check does not add them up; it multiplies its p-value by the number of markets.
 - **Weakness, near copies:** many settings that are almost the same lower *V*, and with it the threshold. The deflated ratio alone can be watered down in this way. The reality check cannot, and the verdict needs both.
 
 ## Reality check
