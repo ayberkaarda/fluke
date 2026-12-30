@@ -27,13 +27,18 @@ export interface Scene {
 
 /*
  * The first three markets are picked, and the page says so. The searches went through the seeds
- * 1 to 699 for the first rule, 2000 to 2059 for the second one and 1 to 59 for the race. Wanted
+ * 1 to 999 for the first rule, 2000 to 2059 for the second one and 1 to 59 for the race. Wanted
  * were a rule that loses much of its return in each step, a rule that every method that decides
- * calls more than luck, and a winner that falls back into the crowd.
+ * calls more than luck, and a winner that falls back into the crowd. In the first two, the rule that
+ * looks best at first is also the one that the verdict is about. The market of the builder was taken
+ * without a look at it.
  */
 
 /** The first screen: the best of 84 rules that peek, in a market without a signal. */
-export const LUCKY: Scene = { world: world(478), tried: crossings(TRIES).map(peeking) };
+export const LUCKY: Scene = {
+  world: world(21),
+  tried: crossings(TRIES).map(peeking),
+};
 
 /** The second rule: the same search without the mistake, in a market with a signal. */
 export const SKILLED: Scene = {
@@ -41,12 +46,14 @@ export const SKILLED: Scene = {
   tried: crossings(TRIES),
 };
 
-export const BUILDER: World = world(478);
+export const BUILDER: World = world(7001);
 
 export const RACE_SEED = 2;
 export const RACERS = 1000;
 
-export const raceWorld = (seed: number): World => world(seed);
+/** A race opens the new data of its market for everybody. So it never runs in a market in which the
+ * page asks for a verdict. */
+export const raceWorld = (seed: number): World => world(VERDICTS.has(seed) ? seed + 100_000 : seed);
 export const racers = (seed: number): readonly HonestRule[] => coins(RACERS, seed + 5000);
 
 function coins(count: number, seed: number): readonly HonestRule[] {
@@ -61,3 +68,7 @@ export const ROUNDS: readonly Scene[] = [
   { world: world(4001, { kind: "momentum", bars: 20, sharpe: 0.9 }), tried: crossings(100) },
   { world: world(5103), tried: coins(20, 705103) },
 ];
+
+const VERDICTS: ReadonlySet<number> = new Set(
+  [LUCKY.world, SKILLED.world, BUILDER, ...ROUNDS.map((round) => round.world)].map(({ seed }) => seed),
+);

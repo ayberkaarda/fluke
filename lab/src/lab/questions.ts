@@ -1,5 +1,5 @@
 import type {
-  AuditResult,
+  Costs,
   HonestRule,
   Judgement,
   LookAheadReport,
@@ -12,7 +12,7 @@ import type {
   Verdict,
 } from "../engine/api.ts";
 import { COSTS, type Desk, type Lab, type Place } from "./lab.ts";
-import { distinct, honest, nameOf } from "./rules.ts";
+import { distinct, honest } from "./rules.ts";
 
 export const WORLDS = 1000;
 
@@ -24,6 +24,8 @@ export interface Checked {
   readonly known: Path;
   readonly paid: Path;
   readonly leak: LeakStory | null;
+  /** Tries that the engine counts so far. */
+  readonly trials: number;
 }
 
 /**
@@ -37,13 +39,15 @@ export interface LeakStory {
   readonly without: readonly number[];
 }
 
+/** The verdict, and the curves of the rule that it is about. */
 export interface Opened {
+  readonly rule: HonestRule | null;
+  readonly claimed: Path | null;
+  readonly paid: Path | null;
   readonly fresh: Path | null;
   readonly verdict: Verdict;
-  /** Counted tries of the study. */
-  readonly trials: number;
-  /** Whether these new data had been opened before. */
-  readonly again: boolean;
+  /** Whether nobody had looked at these new data before. */
+  readonly isNew: boolean;
 }
 
 export const total = (path: Path): number => path.metrics.totalReturn;
@@ -90,20 +94,34 @@ export function leakStory(claimed: Path, known: Path, closes: Float64Array, firs
   return { day: bar + 1, withFuture, without: [...withFuture.slice(0, -1), side(known, bar)] };
 }
 
-/** Look for look-ahead, and run the rule without the future. That run is a try as well. */
-export async function check(lab: Lab, desk: Desk, honestDesk: Desk, rule: Rule, options: Options): Promise<Checked> {
+/**
+ * The rules that a verdict can be about: all that were tried without the mistake, and `rule` without
+ * it. Those that peek stay counted, but none of them can be judged.
+ */
+export function candidates(tried: readonly Rule[], rule: Rule): readonly HonestRule[] {
+  return distinct([...tried.filter((one): one is HonestRule => one.peek !== true), honest(rule)]);
+}
+
+/** Look for look-ahead, and run the rules without the future. These runs are tries as well. */
+export async function check(
+  lab: Lab,
+  desk: Desk,
+  rule: Rule,
+  judged: readonly HonestRule[],
+  options: Options,
+): Promise<Checked> {
   const engine = await lab.engine();
   const market = await lab.market(desk.place, options);
-  const [claimed] = await lab.results(desk, [rule], options);
+  const claimed = await lab.result(desk, rule, options);
   // A rule with the mistake goes to the audit as it is, which has to refuse it. The verdict is then
-  // asked about the same rule without the mistake, in `open`.
+  // asked about the rules without the mistake, in `open`.
   const report =
     rule.peek === true
       ? (await engine.audit({ study: await lab.study(desk.study), market: market.id, rules: [rule], costs: COSTS, openFinal: false }, options)).lookAhead
       : await engine.lookAhead({ market: market.id, rules: [rule] }, options);
   if (report === null) throw new Error("The audit did not look for look-ahead");
-  const [clean] = await lab.results(honestDesk, [honest(rule)], options);
-  if (claimed === undefined || clean === undefined) throw new Error("A run gave no result");
+  await lab.results(desk, judged, options);
+  const clean = await lab.result(desk, honest(rule), options);
   const first = report.first;
   return {
     market,
@@ -111,33 +129,30 @@ export async function check(lab: Lab, desk: Desk, honestDesk: Desk, rule: Rule, 
     known: clean.gross,
     paid: clean.net,
     leak: first === null ? null : leakStory(claimed.gross, clean.gross, market.searchCloses, first.bar),
+    trials: await lab.count(desk, options),
   };
 }
 
-/**
- * Open the new data and ask for the verdict. The verdict is about the best of all tries. If the
- * shown rule is another one, it is judged alone; all tries of the study still count.
- */
-export async function open(lab: Lab, desk: Desk, rule: Rule, tried: readonly Rule[], options: Options): Promise<Opened> {
-  const engine = await lab.engine();
-  const market = await lab.market(desk.place, options);
-  const study = await lab.study(desk.study);
-  const wanted = honest(rule);
-  const all = distinct(tried.map(honest));
-  await lab.results(desk, all, options);
-  const ask = (rules: readonly HonestRule[], openFinal: boolean): Promise<AuditResult> =>
-    engine.audit({ study, market: market.id, rules, costs: COSTS, openFinal }, options);
-  const closed = await ask(all, false);
-  const isBest = closed.verdict.kind === "judgement" && nameOf(closed.verdict.rule) === nameOf(wanted);
-  const answer = await ask(isBest ? all : [wanted], true);
-  const final = answer.verdict.kind === "judgement" ? answer.verdict.final : null;
+/** Open the new data and ask for the verdict. The engine chooses the rule that it is about: the one
+ * with the highest Sharpe ratio after costs. */
+export async function open(
+  lab: Lab,
+  desk: Desk,
+  judged: readonly HonestRule[],
+  options: Options,
+): Promise<Opened> {
+  const { verdict, curves } = await lab.open(desk, judged, options);
   return {
-    fresh: answer.curves?.fresh ?? null,
-    verdict: answer.verdict,
-    trials: answer.count.trials,
-    again: final !== null && !final.isNew,
+    rule: verdict.kind === "judgement" ? verdict.rule : null,
+    claimed: curves?.claimed ?? null,
+    paid: curves?.paid ?? null,
+    fresh: curves?.fresh ?? null,
+    verdict,
+    isNew: verdict.kind === "judgement" && verdict.final?.isNew === true,
   };
 }
+
+export const FREE: Costs = { fee: 0, spread: 0, slippage: 0 };
 
 export async function luckOf(
   lab: Lab,
@@ -145,11 +160,18 @@ export async function luckOf(
   tried: readonly Rule[],
   period: "search" | "final",
   options: Options,
+  costs: Costs = COSTS,
 ): Promise<LuckResult> {
   const engine = await lab.engine();
   const market = await lab.market(place, options);
   return engine.luck(
-    { market: market.id, rules: distinct(tried.map(honest)), costs: COSTS, worlds: WORLDS, period },
+    {
+      market: market.id,
+      rules: distinct(tried.map(honest)),
+      costs,
+      worlds: WORLDS,
+      period,
+    },
     options,
   );
 }
@@ -175,6 +197,14 @@ export function dissent(judgement: Judgement): "luck" | "beyond" | null {
 export function brightest(runs: readonly RunOfRule[]): RunOfRule | undefined {
   return runs.reduce<RunOfRule | undefined>(
     (best, run) => (best === undefined || total(run.gross) > total(best.gross) ? run : best),
+    undefined,
+  );
+}
+
+/** The one that a verdict would be about, as far as can be said before it. */
+export function strongest(runs: readonly RunOfRule[]): RunOfRule | undefined {
+  return runs.reduce<RunOfRule | undefined>(
+    (best, run) => (best === undefined || run.net.metrics.sharpe > best.net.metrics.sharpe ? run : best),
     undefined,
   );
 }

@@ -1,12 +1,23 @@
 import { afterEach, expect, test, vi } from "vitest";
-import type { Engine, Judgement, Method, MethodName } from "../engine/api.ts";
+import type { Engine, Judgement, Method, MethodName, Options } from "../engine/api.ts";
 import { standin } from "../../standin/engine.ts";
 import { addMany, checkNow, isChecked, openBench, pick, pickFamily, setPeek, slide, untried } from "./bench.ts";
 import { formatFor } from "./format.ts";
 import { Lab, LabError, watched } from "./lab.ts";
 import { linesOf } from "./ownFile.ts";
 import { signalsOf } from "../engine/rules.ts";
-import { above, changes, check, dissent, held, isSplit, leakStory, middle, open } from "./questions.ts";
+import {
+  above,
+  candidates,
+  changes,
+  check,
+  dissent,
+  held,
+  isSplit,
+  leakStory,
+  middle,
+  open,
+} from "./questions.ts";
 import { format, parse, whole } from "./route.ts";
 import { ALL, crossings, distinct, honest, nameOf, peeking, start } from "./rules.ts";
 import { BUILDER, LUCKY } from "./scenes.ts";
@@ -19,6 +30,10 @@ test("numbers follow the language, and a loss never depends on colour", () => {
   expect([en.pct(0.5), en.pct(-0.244), en.pct(-0.001), en.pct(12)]).toEqual(["+50%", "\u221224%", "0%", "+1,200%"]);
   expect([tr.pct(0.5), tr.pct(-0.244), tr.pct(0), tr.pct(12)]).toEqual(["+%50", "\u2212%24", "%0", "+%1.200"]);
   expect([en.dec(0.3071, 3), tr.dec(0.3071, 3), en.dec(-1.5, 1)]).toEqual(["0.307", "0,307", "\u22121.5"]);
+  // The same size is rounded alike on both sides, and what is shown as zero has no sign.
+  expect([en.pct(0.125), en.pct(-0.125), tr.pct(-0.125)]).toEqual(["+13%", "\u221213%", "\u2212%13"]);
+  expect([en.dec(-0.0004, 3), tr.dec(-0.0004, 3), en.pct(-0.0004)]).toEqual(["0.000", "0,000", "0%"]);
+  expect(en.moment(Date.UTC(2016, 0, 4, 9, 30))).toBe("4 January 2016, 09:30 UTC");
   expect(en.pct(Number.NaN)).toBe("\u2013");
   expect([en.date(Date.UTC(2016, 0, 4)), tr.date(Date.UTC(2016, 0, 4))]).toEqual(["4 January 2016", "4 Ocak 2016"]);
 });
@@ -139,12 +154,121 @@ test("a rule is asked for once, and the leak is told day by day", async () => {
   expect(run).toHaveBeenCalledTimes(1);
   const rule = LUCKY.tried[0];
   if (rule === undefined) throw new Error("There is no rule");
-  const answer = await check(lab, desk, { ...desk, study: "b" }, rule, {});
+  const judged = distinct(LUCKY.tried.map(honest));
+  const answer = await check(lab, desk, rule, judged, {});
   expect(answer.report.outcome).toBe("leak");
   expect(answer.leak?.withFuture.at(-1)).not.toBe(answer.leak?.without.at(-1));
-  const { trials, verdict } = await open(lab, { ...desk, study: "b" }, rule, LUCKY.tried, {});
-  expect(trials).toBe(84);
-  expect(verdict.kind).toBe("judgement");
+  // Each setting with and without the future is two tries.
+  expect(answer.trials).toBe(168);
+  const { verdict, rule: chosen } = await open(lab, desk, judged, {});
+  expect(verdict).toMatchObject({ kind: "judgement", trials: 168 });
+  expect(judged).toContainEqual(chosen);
+});
+
+test("a verdict is about the engine's choice from all honest tries, in one question", async () => {
+  const engine = standin();
+  const audit = vi.spyOn(engine, "audit");
+  const lab = new Lab(() => engine);
+  const desk = { study: "a", place } as const;
+  const [bad, good] = [start("band-reversal", false), start("momentum", false)];
+  const tried = [bad, good, start("breakouts", true)];
+  expect(candidates(tried, bad)).toEqual([bad, good]);
+  await lab.results(desk, tried);
+  const one = await open(lab, desk, candidates(tried, bad), {});
+  const other = await open(lab, desk, candidates(tried, good), {});
+  expect(one.rule).toEqual(other.rule);
+  // The new data are opened once, whichever rule was asked about, and with all tries counted.
+  expect(audit.mock.calls.map(([request]) => request.openFinal)).toEqual([true]);
+  expect(one.verdict).toMatchObject({ trials: 3 });
+});
+
+test("a new engine is told what was tried and opened before", async () => {
+  let asked: unknown[] = [];
+  const lab = new Lab(() => {
+    const engine = standin();
+    const audit = engine.audit.bind(engine);
+    const run = engine.run.bind(engine);
+    asked = [];
+    engine.audit = (request, options) => {
+      asked.push(["audit", request.openFinal]);
+      return audit(request, options);
+    };
+    engine.run = (request, options) => {
+      asked.push(["run", request.rules.length]);
+      return run(request, options);
+    };
+    return engine;
+  });
+  const desk = { study: "a", place } as const;
+  const rules = [honest(start("momentum", false)), honest(start("breakouts", false))];
+  await lab.results(desk, rules);
+  await open(lab, desk, rules, {});
+  lab.restart();
+  await lab.results({ study: "b", place }, [start("crossings", false)]);
+  expect(asked).toEqual([
+    ["run", 2],
+    ["audit", true],
+    ["run", 1],
+  ]);
+});
+
+test("an answer is cancelled only when nobody waits for it, and never handed on afterwards", async () => {
+  const lab = new Lab(() => standin());
+  const signals: AbortSignal[] = [];
+  const ask = (_: Engine, { signal }: Options) =>
+    new Promise<number>((resolve, reject) => {
+      if (signal === undefined) throw new Error("There is no signal");
+      signals.push(signal);
+      signal.addEventListener("abort", () => {
+        // The engine needs a moment to say so.
+        setTimeout(() => {
+          reject(new Error("cancelled"));
+        }, 20);
+      });
+      setTimeout(() => {
+        resolve(signals.length);
+      }, 400);
+    });
+  const [one, two, three] = [new AbortController(), new AbortController(), new AbortController()];
+  const first = lab.keep("x", ask, { signal: one.signal });
+  const second = lab.keep("x", ask, { signal: two.signal });
+  await vi.waitFor(() => {
+    expect(signals).toHaveLength(1);
+  });
+  one.abort();
+  await expect(first).rejects.toThrow();
+  expect(signals[0]?.aborted).toBe(false);
+  two.abort();
+  await expect(second).rejects.toThrow();
+  expect(signals[0]?.aborted).toBe(true);
+  await expect(lab.keep("x", ask, { signal: three.signal })).resolves.toBe(2);
+});
+
+test("only a few races and pictures of luck are kept, and prices can be released", async () => {
+  const engine = standin();
+  const forget = vi.spyOn(engine, "forget");
+  const lab = new Lab(() => engine);
+  for (let i = 0; i < 9; i++) await lab.keep(`race ${String(i)}`, () => Promise.resolve(i));
+  expect(lab.size).toBe(2);
+  for (let i = 0; i < 90; i++) await lab.keep(`luck ${String(i)}`, () => Promise.resolve(i));
+  expect(lab.size).toBe(42);
+  const { id } = await lab.market(place);
+  await lab.release(place);
+  expect(forget).toHaveBeenCalledWith(id);
+  expect(lab.size).toBe(42);
+  // It is made again when somebody comes back, and its tries are still known.
+  await expect(lab.results({ study: "a", place }, [start("momentum", false)])).resolves.toHaveLength(1);
+});
+
+test("the forecast outlives the worker, because it may not be there a second time", async () => {
+  let started = 0;
+  const lab = new Lab(() => standin(started++ === 0 ? {} : { forecast: "missing" }));
+  const ask = () => lab.keep("forecast", (engine) => engine.forecast());
+  await expect(ask()).resolves.toMatchObject({ kind: "forecast" });
+  lab.restart();
+  await expect(ask()).resolves.toMatchObject({ kind: "forecast" });
+  await lab.engine();
+  expect(started).toBe(2);
 });
 
 test("a failed answer is not kept, and a lab without an engine says so", async () => {
