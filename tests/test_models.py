@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 import fluke.models
-from fluke.compiled import Floats
+from fluke.compiled import Floats, Ints
 from fluke.data.bars import Bars, Market
 from fluke.data.nulls import permuted
 from fluke.data.synthetic import (
@@ -24,7 +24,7 @@ from fluke.data.synthetic import (
     hourly_with_holes,
     market,
 )
-from fluke.engine import CostModel
+from fluke.engine import CostModel, backtest
 from fluke.honesty.leakage import Outcome, look_for_leaks
 from fluke.honesty.ledger import Ledger
 from fluke.models import (
@@ -46,7 +46,8 @@ from fluke.models.features import (
     features,
     regimes,
 )
-from fluke.models.volatility import next_squares
+from fluke.models.volatility import _as_used, next_squares
+from fluke.models.weeks import THRESHOLDS, forecast_weeks
 from tests.worlds import COSTS, from_closes
 
 SHORT = Plan(start=400, step=200, judged_from=600)
@@ -64,6 +65,9 @@ def made(
         lookback = 1 if kind is SignalKind.HIDDEN else 20
         planted = PlantedSignal(kind=kind, bars=lookback, sharpe=sharpe)
     return market(World(weather=weather, bars=bars, seed=seed, signal=planted))
+
+
+WEEKS = World(weather=Weather.REGIMES, bars=1001, seed=15, volatility=0.02, bars_per_year=52)
 
 
 def direction(prices: Market, folder: Path, plan: Plan | None = None) -> DirectionReport:
@@ -103,6 +107,19 @@ def test_no_model_learns_from_features_that_look_ahead(tmp_path: Path) -> None:
     with pytest.raises(LeakingFeatureError, match="feature 3"):
         forecast_volatility(prices, ledger, SHORT, make=leaking)
     assert ledger.trials() == 0
+
+
+def test_the_engine_itself_refuses_features_that_look_ahead(tmp_path: Path) -> None:
+    """Without the comfortable function, and with any of the models."""
+    prices = made(Weather.CLUSTERS, 2, 800)
+    ledger = Ledger.new(tmp_path / "ledger")
+    for answer in tuple(Answer)[3:]:
+        with pytest.raises(LeakingFeatureError, match="feature 3"):
+            backtest(prices, Forecasts(SHORT, (answer,), make=leaking), COSTS, ledger)
+    assert ledger.trials() == 0
+    # The baselines use no features.
+    backtest(prices, Forecasts(SHORT, tuple(Answer)[:3], make=leaking), COSTS, ledger)
+    assert ledger.trials() == 3
 
 
 def test_the_whole_way_of_the_models_passes_the_detector() -> None:
@@ -215,16 +232,18 @@ def test_no_public_way_to_a_comparison_goes_around_the_ledger() -> None:
             forecast_direction(prices, COSTS, wrong)  # type: ignore[arg-type]
         with pytest.raises(TypeError, match="without a ledger"):
             forecast_volatility(prices, wrong)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="without a ledger"):
+            forecast_weeks(WEEKS, COSTS, wrong)  # type: ignore[arg-type]
     givers = set()
     for module in pkgutil.walk_packages(fluke.models.__path__, "fluke.models."):
         for name, value in vars(importlib.import_module(module.name)).items():
             if name.startswith("_") or not inspect.isfunction(value):
                 continue
             signature = inspect.signature(value)
-            if re.search(r"(Volatility|Direction)Report", str(signature.return_annotation)):
+            if re.search(r"(Volatility|Direction|Weeks)Report", str(signature.return_annotation)):
                 givers.add(name)
                 assert signature.parameters["ledger"].default is inspect.Parameter.empty
-    assert givers == {"forecast_direction", "forecast_volatility"}
+    assert givers == {"forecast_direction", "forecast_volatility", "forecast_weeks"}
 
 
 def test_a_signal_earns_the_next_bar(tmp_path: Path) -> None:
@@ -236,6 +255,34 @@ def test_a_signal_earns_the_next_bar(tmp_path: Path) -> None:
         report.results.returns, report.signals[:, :-1] * prices.bars.returns(), atol=1e-15
     )
     assert (report.signals[:, : SHORT.start] == 0).all()
+
+
+def test_the_page_gets_everything_and_it_fits_together(tmp_path: Path) -> None:
+    ledger = Ledger.new(tmp_path / "weeks")
+    found = forecast_weeks(WEEKS, COSTS, ledger)
+    assert (found.seed, found.learned, found.first, len(found.weeks)) == (15, 700, 200, 300)
+    close = market(WEEKS).bars.close
+    for number, week in enumerate(found.weeks[::50]):
+        t = 700 + 50 * number
+        assert week.result == pytest.approx(close[t + 1] / close[t] - 1)
+    for kept in found.coverage:
+        place = found.levels.index(kept.promised)
+        weeks = [week for week in found.weeks if kept.regime in ("all", week.regime)]
+        assert kept.weeks == len(weeks)
+        assert kept.kept == sum(abs(week.result) <= week.reach[place] for week in weeks)
+    assert len(found.coverage) == 16
+    for week in found.weeks:
+        low, high = week.rise
+        assert week.opinion == ("up" if low > 0.5 else "down" if high < 0.5 else "none")
+        assert list(week.reach) == sorted(week.reach)
+    given = [week for week in found.weeks if week.opinion != "none"]
+    right = sum((week.opinion == "up") == (week.result > 0) for week in given)
+    assert (found.opinions.answered, found.opinions.right) == (len(given), right)
+    assert found.opinions in found.abstention
+    assert [one.sure for one in found.abstention] == list(THRESHOLDS)
+    assert found.always_up.right == sum(week.result > 0 for week in found.weeks)
+    assert found.always_up.answered == found.every_week.answered == 300
+    assert found.trials == ledger.trials() >= 5 + 4
 
 
 THREADS = """
@@ -278,9 +325,13 @@ def test_1_and_12_threads_give_the_same_bits() -> None:
 def test_the_trees_are_the_same_with_12_threads(monkeypatch: pytest.MonkeyPatch) -> None:
     bars = made(Weather.REGIMES, 8, 3000).bars
     past, labels = features(bars)[WARM_UP:-5], next_squares(bars, 5)[WARM_UP:-5] * 1e4
-    one = learners.boosted("gamma", past, labels, past, horizon=5, embargo=5)
+
+    def score(rows: Ints, said: Floats) -> float:
+        return float((np.log(said) + labels[rows] / said).mean())
+
+    one = learners.boosted("gamma", past, labels, past, horizon=5, embargo=5, score=score)
     monkeypatch.setitem(learners.SETTINGS, "num_threads", 12)
-    twelve = learners.boosted("gamma", past, labels, past, horizon=5, embargo=5)
+    twelve = learners.boosted("gamma", past, labels, past, horizon=5, embargo=5, score=score)
     assert one[1] == twelve[1] > 0
     np.testing.assert_array_equal(one[0], twelve[0])
 
@@ -288,9 +339,44 @@ def test_the_trees_are_the_same_with_12_threads(monkeypatch: pytest.MonkeyPatch)
 def test_no_trees_grow_on_noise() -> None:
     random = np.random.default_rng(9)
     past, labels = random.standard_normal((2000, 5)), (random.random(2000) < 0.5).astype(float)
-    said, trees = learners.boosted("binary", past, labels, past[:3], horizon=1, embargo=0)
+    said, trees = learners.boosted(
+        "binary",
+        past,
+        labels,
+        past[:3],
+        horizon=1,
+        embargo=0,
+        score=learners.likelihood(labels),
+    )
     assert trees < 10
     np.testing.assert_allclose(said, labels.mean(), atol=0.02)
+
+
+def test_the_trees_are_counted_by_the_loss_of_what_is_used() -> None:
+    """The case of the review: the floor turns the better candidate into the worse one."""
+    outcomes = np.array([0.00001, 0.04])
+    rows, first, second = np.arange(2), np.array([0.00001, 0.02]), np.array([0.01, 0.04])
+    used = _as_used(outcomes, np.ones(2), np.full(2, 0.01))
+    raw = _as_used(outcomes, np.ones(2), np.zeros(2))
+    assert raw(rows, first) < raw(rows, second)
+    assert used(rows, first) > used(rows, second)
+    # By hand: the forecasts 0.01 and 0.04.
+    expected = (np.log(0.01) + 0.001 + np.log(0.04) + 1) / 2
+    assert used(rows, second) == pytest.approx(expected)
+
+
+def test_the_number_of_trees_follows_the_score() -> None:
+    """A score that punishes every step away from the mean keeps all trees out."""
+    random = np.random.default_rng(12)
+    past = random.standard_normal((1000, 3))
+    labels = np.exp(past[:, 0])
+
+    def lazy(rows: Ints, said: Floats) -> float:  # noqa: ARG001
+        return float(said.std())
+
+    said, trees = learners.boosted("gamma", past, labels, past, horizon=1, embargo=0, score=lazy)
+    assert trees == 0
+    np.testing.assert_allclose(said, labels.mean())
 
 
 def test_the_regression_is_never_negative_and_finds_the_weights() -> None:
@@ -320,6 +406,9 @@ def test_regimes_are_thirds_of_the_last_bars() -> None:
 def test_impossible_plans_are_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="calibration"):
         Plan(start=1000, judged_from=1050)
+    # The case of the review: one bar would be left to learn from.
+    with pytest.raises(ValueError, match="learn from 1 bars, not 200"):
+        Plan(start=266, horizon=100, embargo=100, judged_from=466)
     prices = made(Weather.CLUSTERS, 12, 700)
     ledger = Ledger.new(tmp_path / "ledger")
     with pytest.raises(ValueError, match="plan needs"):
@@ -328,6 +417,29 @@ def test_impossible_plans_are_refused(tmp_path: Path) -> None:
         forecast_volatility(prices, ledger)
     # A strategy with too few bars has no opinion.
     assert not Forecasts().signals(prices.bars, 0, 7).any()
+
+
+def test_prices_that_never_move_give_no_opinion(tmp_path: Path) -> None:
+    """The case of the review: not one bar with a move to learn from."""
+    prices = from_closes(*[100.0] * 1700)
+    report = direction(prices, tmp_path)
+    assert not report.signals[1:].any()
+    assert np.isnan(report.right()).all()
+    assert report.answered().tolist() == [1, 0, 0, 0, 0, 0, 0]
+    assert np.isfinite(volatility(prices, tmp_path).losses[:, 1500:1695]).all()
+
+
+def test_answers_are_counted_over_all_bars_and_hits_over_moves(tmp_path: Path) -> None:
+    close = np.array(made(Weather.CLUSTERS, 14, 1000).bars.close)
+    close[600:] = np.where(np.arange(400) % 10 < 9, close[600], close[600] * 1.01)
+    report = direction(from_closes(*close), tmp_path, SHORT)
+    moved = ~np.isnan(report.rose[report.judged])
+    assert 0.1 < moved.mean() < 0.3
+    assert report.answered()[0] == 1
+    # The last move is 0 in most bars, and then it is no answer.
+    said = report.signals[1, report.judged]
+    assert report.answered()[1] == np.mean(said != 0) < 0.3
+    assert report.right()[0] == np.mean(report.rose[report.judged][moved])
 
 
 def test_prices_that_stand_still_do_no_harm(tmp_path: Path) -> None:
