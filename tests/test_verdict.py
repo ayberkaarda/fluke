@@ -8,7 +8,7 @@ import pytest
 from fluke.compiled import Floats
 from fluke.data.bars import Bars, Market
 from fluke.data.synthetic import PlantedSignal, SignalKind, Weather, World, market
-from fluke.engine import CostModel, Results, backtest
+from fluke.engine import CostModel, Results, backtest, open_final_period
 from fluke.engine.run import UnauditedSignals
 from fluke.honesty.leakage import LeakReport, look_for_leaks
 from fluke.honesty.ledger import Ledger
@@ -236,6 +236,23 @@ def test_the_final_period_must_continue_the_search(ledger: Ledger) -> None:
         with pytest.raises(ValueError, match="final"):
             audit(start(whole, 1501), Momentum((5,)), LOW, ledger, final=wrong)
     assert ledger.trials() == 0
+
+
+def test_the_final_period_of_something_else_is_refused(ledger: Ledger) -> None:
+    whole = world(bars=2001)
+    results, free, report = parts(start(whole, 1501), ledger)
+    evidence = Evidence(results, free, report, ledger)
+    chosen = judge(evidence).variant
+    rule = Momentum((2, 5))
+    judge(evidence, open_final_period(whole, 1501, rule, chosen, LOW, ledger))
+    for wrong in (
+        open_final_period(whole, 1501, rule, 1 - chosen, LOW, ledger),
+        open_final_period(whole, 1501, rule, chosen, FREE, ledger),
+        open_final_period(whole, 1500, rule, chosen, LOW, ledger),
+        open_final_period(whole, 1501, Momentum((5, 2)), chosen, LOW, ledger),
+    ):
+        with pytest.raises(ValueError, match="belongs to another"):
+            judge(evidence, wrong)
 
 
 def test_a_leak_that_only_the_final_bars_show(ledger: Ledger) -> None:

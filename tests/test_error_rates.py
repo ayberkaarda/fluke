@@ -90,7 +90,7 @@ def test_a_stopped_calculation_goes_on_where_it_was(
 
 
 def test_knows_games_by_their_names(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(runner, "_programs", lambda: ["codex-service.exe", "vgc.exe", "python.exe"])
+    monkeypatch.setattr(runner, "_programs", lambda: ["codec-service.exe", "vgc.exe", "python.exe"])
     assert running_game() is None
     monkeypatch.setenv("FLUKE_PAUSE_FOR", "chess, pyth")
     assert running_game() == "python.exe"

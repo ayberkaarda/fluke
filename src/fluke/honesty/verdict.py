@@ -331,6 +331,9 @@ def judge(
         ),
     ]
     if final is not None:
+        belongs = (final.strategy_key, final.known_key, final.variant, final.costs)
+        if belongs != (results.strategy_key, results.market_key, tests.variant, results.costs):
+            raise ValueError("The final period belongs to another variant, market or cost model")
         later = record(final.returns)
         # Whoever looks several times has several chances.
         value = min(1.0, (1 - later.probability_above(0)) * (final.opening.earlier + 1))

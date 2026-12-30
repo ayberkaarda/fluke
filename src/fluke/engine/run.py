@@ -163,6 +163,11 @@ class FinalResults:
 
     returns: Floats
     opening: Opening
+    strategy_key: str
+    known_key: str
+    """Checksum of the bars before the period."""
+    variant: int
+    costs: CostModel
 
 
 def backtest(
@@ -251,6 +256,7 @@ def open_final_period(
         raise TypeError("There are no results without a ledger")
     if not 2 <= known < len(market.bars) or not 0 <= variant < strategy.variants:
         raise ValueError("The final period needs bars after the known ones, and a variant")
+    key = strategy_key(strategy)
     opening = ledger.open_final(
         market=market.name,
         market_key=market.bars.fingerprint(),
@@ -261,7 +267,14 @@ def open_final_period(
     rates = costs.rates(market.bars.close)
     _, net = _measured(signals, market.bars.returns(), rates, market.bars_per_year, keep=True)
     # Return i goes from close i to the next one, so this is the first that was not known.
-    return FinalResults(net[0, known - 1 :].copy(), opening)
+    return FinalResults(
+        returns=net[0, known - 1 :].copy(),
+        opening=opening,
+        strategy_key=key,
+        known_key=market.bars[:known].fingerprint(),
+        variant=variant,
+        costs=costs,
+    )
 
 
 def _grown(log_growth: Floats) -> Floats:
