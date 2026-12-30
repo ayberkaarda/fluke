@@ -11,3 +11,11 @@ Small choices that are cheap to reverse. Larger ones are in [docs/adr](adr).
 | 2026-12-30 | There is no `.env.example` | The project has no secrets and no required settings |
 | 2026-12-30 | The public files of Binance are not a source, although the plan named them | A download binds the user to a duty of compensation and to terms that could not be read, and derived figures would need another licence. See [data](data.md) |
 | 2026-12-30 | No function takes a path to a model file | LightGBM 4.7.0 can write outside its memory when it reads a crafted model. Fluke only uses models that it trained in the same run |
+| 2026-12-30 | `time` is the opening of a bar, and values that a source does not give are NaN | Sources name bars by their opening, and a guessed value would be a silent repair |
+| 2026-12-30 | The planted signal adds a constant expected return, independent of the volatility of the moment | The Sharpe ratio of its follower is then exact in every world and not an approximation |
+| 2026-12-30 | Synthetic markets have no drift | Without it, "no signal" means that no rule can expect to earn anything, also one that is always long |
+| 2026-12-30 | Slippage uses the volatility of the last 20 returns | It has to be known at the trade, and one month of daily bars is a common length |
+| 2026-12-30 | Prices of real markets cannot be stored inside of a Git repository | A rule that the code enforces is not forgotten |
+| 2026-12-30 | `fluke data french` needs `--accept-terms` | Nobody should agree to terms without knowing it |
+| 2026-12-30 | The command line speaks English only, the lab English and Turkish | The command line is for developers |
+| 2026-12-30 | PyArrow writes the Parquet files directly | It keeps the facts about a market inside the file. Polars is for the tables of the studies |
