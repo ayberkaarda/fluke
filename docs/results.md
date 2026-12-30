@@ -16,7 +16,7 @@ Every target of the plan with what was measured, misses included.
 | Race of 1,000 strategies in the browser | 60 pictures per second on a mid-range laptop | not measured yet | open |
 | First load of the lab | at most 250 KB compressed | not measured yet | open |
 
-Then there is a study [on real returns](#well-known-rules-on-real-returns). It has no target.
+Then there is a study [on real returns](#well-known-rules-on-real-returns). It has no target. Its verdicts: not explained by luck alone for 1926 to 1989, consistent with luck for 1990 to 2026.
 
 ## Speed of the engine
 
@@ -144,3 +144,70 @@ Here everything runs as with `fluke run`: 50 coins were tried before in the same
 The [design](../studies/error_rates_2.toml) with its seeds and the rule for the target was committed before the main run at commit `4e5b650`, and nothing was changed after it. It also names the seeds that were used until then. Repeat it with `uv run python -m studies.error_rates`; it took 261 minutes with 7 processes below normal priority, on the computer named above, which was busy with other work all the time. All 327 cells are in [error_rates_2.json](../studies/error_rates_2.json). A small version runs with the tests.
 
 **The first study** of 30 December 2026 (design at commit `9715fe9`) is replaced. It found wrong verdicts in 2.1 %, 1.5 % and 0.8 % of the runs with 10, 100 and 1,000 trials, and with a true ratio of 2 over 2,500 returns it found 95.6 % and 88.6 % of the edges with 10 and 100 trials. A review showed that both tests were too sure of returns that depend on each other, and that trials could be hidden or watered down. The first study contained neither case. Both tests were changed, so its rates no longer describe the verdict.
+
+## Well-known rules on real returns
+
+Somebody tries 72 well-known rules in each of ten US industry portfolios and takes the best result after costs. That makes 720 trials. What is the verdict, and what do the same steps give if the order of the days is an accident?
+
+| | 1926 to 1989 | 1990 to October 2026 |
+|---|---|---|
+| Search, then final period | to 1969, then 20 years | to 2014, then almost 12 years |
+| Winner | mean of 1 day against 20 days, consumer nondurables | mean of 100 days against 250 days, utilities |
+| Sharpe ratio before costs | 1.49 | 0.71 |
+| after costs, with 90 % interval | 1.16 (0.92 to 1.39) | 0.71 (0.37 to 1.04) |
+| What the best of 720 shows by luck, by the deflated ratio | 0.60 | 0.86 |
+| Reality check | p = 0.005, the lowest value possible here | p = 0.015 |
+| Deflated Sharpe ratio | p = 0.0001 | p = 0.78 |
+| Final period | 1.30 (0.79 to 1.80), p = 0.00004 | 0.22 (-0.26 to 0.70), p = 0.23 |
+| Holding the same portfolio, search and final period | 0.67 and 1.07 | 0.66 and 0.55 |
+| **Verdict** | **not explained by luck alone** | **consistent with luck** |
+
+All ratios are annual. Two periods have two verdicts, so the chance that at least one is wrong is up to twice 5 %.
+
+### Beside worlds of luck
+
+In 500 worlds the days are in a random order, the same one for all ten portfolios. In 500 others, blocks of 20 days are drawn, so patterns shorter than about a month survive. The columns show the middle of the worlds with their 5 % and 95 % points, and p, how often a world reaches at least the real value. The smallest possible p is 0.002.
+
+| Best Sharpe ratio after costs | Real | Random order | p | Blocks of 20 days | p |
+|---|---|---|---|---|---|
+| **1926 to 1989**, all rules | 1.16 | 0.43 (0.30 to 0.59) | 0.002 | 0.96 (0.74 to 1.19) | 0.090 |
+| momentum | 1.05 | 0.30 (0.16 to 0.46) | 0.002 | 0.85 (0.65 to 1.11) | 0.094 |
+| breakouts | 1.02 | 0.41 (0.28 to 0.57) | 0.002 | 0.92 (0.71 to 1.15) | 0.216 |
+| crossings of means | 1.16 | 0.39 (0.26 to 0.55) | 0.002 | 0.91 (0.68 to 1.16) | 0.056 |
+| band reversal | -0.15 | 0.10 (-0.05 to 0.29) | 1.000 | 0.02 (-0.19 to 0.25) | 0.908 |
+| the winner in the final period | 1.30 | 0.37 (-0.12 to 0.89) | 0.002 | 1.20 (0.61 to 1.82) | 0.375 |
+| **1990 to 2026**, all rules | 0.71 | 0.58 (0.42 to 0.78) | 0.140 | 0.66 (0.45 to 0.99) | 0.417 |
+| momentum | 0.56 | 0.45 (0.27 to 0.65) | 0.194 | 0.51 (0.22 to 0.87) | 0.395 |
+| breakouts | 0.68 | 0.55 (0.39 to 0.74) | 0.126 | 0.61 (0.35 to 0.98) | 0.377 |
+| crossings of means | 0.71 | 0.55 (0.37 to 0.76) | 0.102 | 0.61 (0.37 to 0.94) | 0.329 |
+| band reversal | 0.28 | 0.23 (0.03 to 0.42) | 0.355 | 0.39 (0.18 to 0.64) | 0.806 |
+| the winner in the final period | 0.22 | 0.09 (-0.38 to 0.57) | 0.357 | 0.15 (-0.43 to 0.76) | 0.435 |
+
+How often the same steps speak against luck in these worlds, with 95 % intervals:
+
+| Worlds | Reality check alone | Verdict from the search | With the final period |
+|---|---|---|---|
+| 1926 to 1989, random order | 5.8 % (3.9 to 8.2) | 0.0 % (0.0 to 0.7) | 0.0 % (0.0 to 0.7) |
+| 1926 to 1989, blocks | 99.2 % (98.0 to 99.8) | 46.6 % (42.2 to 51.1) | 46.0 % (41.6 to 50.5) |
+| 1990 to 2026, random order | 4.8 % (3.1 to 7.1) | 0.0 % (0.0 to 0.7) | 0.0 % (0.0 to 0.7) |
+| 1990 to 2026, blocks | 27.8 % (23.9 to 32.0) | 0.0 % (0.0 to 0.7) | 0.0 % (0.0 to 0.7) |
+
+Every family also got a verdict in every portfolio from the search alone. In the early period 12 of 40 are against luck: 2 of momentum, 5 of breakouts, 5 of crossings and none of band reversal. In the late period none is.
+
+### What this means and what it does not
+
+- **In the early returns the order of the days matters.** No random order comes near the real result. This says something about the prices, and it does not say that anybody could have earned it.
+- **Most of it is a pattern of less than a month.** Worlds made of blocks of 20 days keep it: their middle result is 0.96 of the real 1.16, and in the final period 1.20 of 1.30. One known reason is that many stocks were not traded each day, so that the index follows its own past while nobody could trade at its prices. The study cannot tell this from anything else.
+- **The costs are too low for that time.** Both periods pay 0.05 % fee and 0.05 % spread, and slippage of 5 % of a usual daily move. Trading was much more expensive before 1990. The fast rules would suffer most: at the assumed costs, momentum of 5 days in the same portfolio already falls from 1.68 to 1.05.
+- **In the late returns nothing is left to explain.** One random order in seven gives a better result than the real one, and the winner earned less in the final period than the portfolio itself. The two tests disagree here: the reality check alone says p = 0.015.
+- "Consistent with luck" is weak evidence. The deflated ratio asked for 0.86 because the families differ much in what they earn, so an edge of 0.7 could not have been found among so many trials.
+- **These data are not untouched.** Such rules were published for US stocks in 1992, and others have searched the same returns for decades. Their trials are in no ledger here, so the early verdict cannot mean that the rules were found without luck. The final period of the early part was already known to those authors.
+- Interest on cash, the cost of borrowing for short positions and taxes are left out. The ten portfolios resemble each other, and the tests treat each as one more chance, which is strict.
+- Two expectations of the design did not come true. It called "consistent with luck" the likely answer whatever the data are, and it expected that a rule can pass because the market rises. The rise alone did not lead to a single wrong verdict in 1,000 worlds, though it lifts the best result to about 0.4 to 0.6.
+- Nothing here says anything about future returns.
+
+### How it was made
+
+The returns are the ten value-weighted daily industry portfolios of the [Kenneth R. French data library](data.md), as downloaded on 30 December 2026. They are not part of the repository, and neither is the ledger. The [design](../studies/industries.toml) with the rules, the periods, the costs and the seeds was committed at `30cd625`, before any result on these returns had been seen, and nothing was changed after it. The program was written with made-up markets. The run took 153 minutes with 6 processes below normal priority. All published figures are in [industries.json](../studies/industries.json).
+
+Repeat it with `uv run fluke data french --industries 10 --accept-terms` and `uv run fluke study industries`. It refuses a file that has changed since, and it refuses to open the final period a second time on the same computer.
