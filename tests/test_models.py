@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import lightgbm as lgb
 import numpy as np
@@ -370,7 +371,7 @@ def test_the_trees_are_counted_on_later_bars_only(monkeypatch: pytest.MonkeyPatc
     """The case of the review. The first column is the number of the bar, so that rows are known."""
     rows, whole = [], lgb.Dataset
 
-    def seen(data: Floats, *rest: object, **more: object) -> object:
+    def seen(data: Floats, *rest: Any, **more: Any) -> lgb.Dataset:
         rows.append(data[:, 0].astype(int))
         return whole(data, *rest, **more)
 
