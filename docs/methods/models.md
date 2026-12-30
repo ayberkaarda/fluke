@@ -116,5 +116,5 @@ Not counted are the numbers of trees that are tried within the past. This choice
 - Forecasts of different steps come from different models, and the calibration treats them as if they came from one.
 - The calibration needs a few hundred bars to notice that a pattern has ended.
 - A drift is something to find. In a market that rose for years, a model that learned to say "up" is right more often than half of the time. Compare with always up.
-- The trees did not beat the HAR regression in the [study](../results.md#models), and they grow where a mean would be better.
-- Around good forecasts the adaptation does more harm than good at 90 %: the ranges are too narrow in calm times and too wide in stormy ones, more so than those of the normal distribution.
+- The trees did not beat the adapted HAR regression in the [study](../results.md#models), and they grow where a mean would be better.
+- Around good forecasts the steps do a little more harm than good at 90 %: the ranges are too narrow in calm times and too wide in stormy ones, and score 0.6 to 0.7 % worse than those of the normal distribution.
