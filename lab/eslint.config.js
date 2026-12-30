@@ -7,4 +7,10 @@ export default defineConfig(
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   { languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } } },
+  {
+    // The compiler does not know the length of a row of numbers, and a check at each step of the
+    // inner loops would cost more than the step.
+    files: ["src/engine/**", "parity/**"],
+    rules: { "@typescript-eslint/no-non-null-assertion": "off" },
+  },
 );

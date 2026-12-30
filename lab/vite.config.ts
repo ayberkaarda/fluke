@@ -8,5 +8,7 @@ export default defineConfig({
   // An inlined file would become a data: address, which the content security policy forbids.
   build: { assetsInlineLimit: 0, target: "es2023" },
   plugins: [react(), tailwindcss()],
-  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },
+  // The worker loads a part of its code only when it is needed.
+  worker: { format: "es" },
+  test: { environment: "jsdom", include: ["{src,parity}/**/*.test.{ts,tsx}"] },
 });
