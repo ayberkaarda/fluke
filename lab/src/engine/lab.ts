@@ -5,13 +5,13 @@ import {
   type Path, type RacePart, type RaceRequest, type RaceResult, type Rule, type RunRequest, type RunResult, type Step,
   type StudyId, type Truth, type World,
 } from "./api.ts";
-import { FinalResults, type Prices, Results, finalRun, newMarks, newReturns } from "./backtest.ts";
+import { FinalResults, type Prices, Results, finalRun, newReturns } from "./backtest.ts";
 import { type Bars, part, returnsOf } from "./bars.ts";
 import { readTable, shown } from "./csv.ts";
 import { FREE, type Measured, capitalOf, checkCosts, isFree, measured, ratesOf } from "./engine.ts";
 import { must, whole } from "./errors.ts";
 import { type LeakMemory, LeakReport } from "./leakage.ts";
-import { Ledger } from "./ledger.ts";
+import { Ledger, Notes } from "./ledger.ts";
 import { Luck } from "./luck.ts";
 import { BARS_PER_YEAR, makeBars } from "./market.ts";
 import type { Pulse } from "./pulse.ts";
@@ -31,10 +31,11 @@ interface Kept {
   readonly world: World | null;
   readonly luck: Luck;
   readonly leaks: LeakMemory;
-  opened: boolean;
 }
 
 export class Lab {
+  /** Outlives every study and every market. */
+  readonly #notes = new Notes();
   readonly #studies = new Map<StudyId, Ledger>();
   readonly #markets = new Map<MarketId, Kept>();
   readonly #forecast: string | null;
@@ -46,12 +47,12 @@ export class Lab {
 
   openStudy(): StudyId {
     const id = `study-${String(this.#studies.size + 1)}` as StudyId;
-    this.#studies.set(id, new Ledger());
+    this.#studies.set(id, new Ledger(this.#notes));
     return id;
   }
 
   count(study: StudyId, market: MarketId): LedgerCount {
-    return this.#study(study).count(market);
+    return this.#study(study).count(this.#market(market).prices);
   }
 
   makeMarket(world: World): MarketInfo {
@@ -80,11 +81,9 @@ export class Lab {
     const rows = bars.close.length;
     const fresh = Math.floor(rows * NEW_SHARE);
     const known = fresh < LIMITS.finalReturns ? rows : rows - fresh;
-    const id = `file-${sha256(content).slice(0, 16)}` as MarketId;
-    const kept = this.#markets.get(id);
-    const market = kept
-      ? copyOf(kept.info)
-      : this.#keep(id, shown(name), bars, known, barsPerYear, null, findings);
+    // The prices make the market, and not how the file is written.
+    const id = `file-${keyOf(bars)}` as MarketId;
+    const market = this.#keep(id, shown(name), bars, known, barsPerYear, null, findings);
     return { kind: "market", market, rows };
   }
 
@@ -92,7 +91,8 @@ export class Lab {
     id: MarketId, name: string, bars: Bars, known: number, barsPerYear: number, world: World | null,
     findings: MarketInfo["findings"],
   ): MarketInfo {
-    const prices = { id, search: part(bars, 0, known), whole: bars, barsPerYear };
+    const kept = this.#markets.get(id);
+    const prices = kept?.prices ?? { id, search: part(bars, 0, known), whole: bars, barsPerYear };
     const info: MarketInfo = {
       id,
       source: world ? "synthetic" : "own-file",
@@ -107,7 +107,7 @@ export class Lab {
       findings: findings.slice(0, LIMITS.findings),
       moreFindings: Math.max(0, findings.length - LIMITS.findings),
     };
-    this.#markets.set(id, { info, prices, world, luck: new Luck(prices, world), leaks: new Map(), opened: false });
+    this.#markets.set(id, { luck: new Luck(prices, world), leaks: new Map(), ...kept, info, prices, world });
     return copyOf(info);
   }
 
@@ -127,14 +127,13 @@ export class Lab {
         seenBefore: !results.isNew[v],
       })),
       buyAndHold: pathOf(measured(always, returnsOf(search.close), ratesOf(costs, search.close), barsPerYear)),
-      count: ledger.count(market),
+      count: ledger.count(prices),
     };
   }
 
   async race({ study, market, rules, costs, month }: RaceRequest, pulse: Pulse): Promise<RaceResult> {
     const ledger = this.#study(study);
-    const kept = this.#market(market);
-    const { prices } = kept;
+    const { prices } = this.#market(market);
     checkRules(rules, prices.whole.close.length);
     must(rules.every(isHonest), "A rule that looks ahead cannot run in new data");
     checkCosts(costs);
@@ -143,8 +142,7 @@ export class Lab {
     const old = racePart(returns, month);
     let fresh = racePart(rules.map(() => new Float64Array(0)), month);
     if (newReturns(prices)) {
-      ledger.openFinal(newMarks(prices));
-      kept.opened = true;
+      ledger.openFinal(prices);
       const runs: Float64Array[] = [];
       for (const rule of rules) {
         runs.push(finalRun(prices.whole, prices.search.close.length, rule, costs, prices.barsPerYear).net);
@@ -152,18 +150,18 @@ export class Lab {
       }
       fresh = racePart(runs, month);
     }
-    return { rules: rules.length, old, fresh, winner: old.ranking[0]!, count: ledger.count(market) };
+    return { rules: rules.length, old, fresh, winner: old.ranking[0]!, count: ledger.count(prices) };
   }
 
   async luck({ market, rules, costs, worlds, period }: LuckRequest, pulse: Pulse): Promise<LuckResult> {
-    const { luck, prices, world, opened } = this.#market(market);
+    const { luck, prices, world } = this.#market(market);
     checkRules(rules, 0);
     must(rules.every(isHonest), "Luck needs rules that do not look ahead");
     checkCosts(costs);
     must(whole(worlds, 1, LIMITS.worlds), `The markets are not from 1 to ${String(LIMITS.worlds)}`);
     if (period === "final") {
       must(newReturns(prices) > 0, "The market has no new data");
-      must(opened || world !== null, "The new data are still closed");
+      must(world !== null || this.#notes.wasOpened(market), "The new data are still closed");
     }
     return luck.of(rules, costs, worlds, period, pulse);
   }
@@ -182,7 +180,7 @@ export class Lab {
     checkCosts(costs);
     if (isFree(costs)) {
       const verdict = { kind: "no-verdict", reason: "without costs", steps: [] } as const;
-      return { verdict, curves: null, lookAhead: null, count: ledger.count(market) };
+      return { verdict, curves: null, lookAhead: null, count: ledger.count(prices) };
     }
     const report = await LeakReport.of(prices.search, rules, pulse, kept.leaks);
     const results = await Results.of(prices, rules, costs, ledger, pulse);
@@ -191,13 +189,11 @@ export class Lab {
       const leak = evidence === "uses bars that were not known yet";
       const { steps, curves } = await this.#refused(results, leak, pulse);
       const verdict = { kind: "no-verdict", reason: evidence, steps } as const;
-      return { verdict, curves, lookAhead: report.plain, count: ledger.count(market) };
+      return { verdict, curves, lookAhead: report.plain, count: ledger.count(prices) };
     }
     let final: FinalResults | null = null;
-    if (openFinal && newReturns(prices) >= LIMITS.finalReturns) {
-      kept.opened = true;
+    if (openFinal && newReturns(prices) >= LIMITS.finalReturns)
       final = FinalResults.open(prices, evidence.rule, costs, ledger);
-    }
     const verdict = await judge(evidence, final, pulse);
     const claimed = pathOf(results.withoutCosts(evidence.chosen));
     const curves = {
@@ -207,7 +203,7 @@ export class Lab {
       paid: pathOf({ metrics: results.metrics[evidence.chosen]!, net: results.returns[evidence.chosen]! }),
       fresh: final && pathOf(final.run),
     };
-    return { verdict, curves, lookAhead: report.plain, count: ledger.count(market) };
+    return { verdict, curves, lookAhead: report.plain, count: ledger.count(prices) };
   }
 
   /** What can be shown without a verdict. With a leak: what is left without the future. */
@@ -235,8 +231,8 @@ export class Lab {
 
   async forecast(): Promise<ForecastResult> {
     if (this.#forecast === null) return { kind: "missing" };
-    const answer = await fetch(this.#forecast);
-    if (!answer.ok) return { kind: "missing" };
+    const answer = await fetch(this.#forecast).catch(() => null);
+    if (!answer?.ok) return { kind: "missing" };
     const { readForecast } = await import("./forecast.ts");
     return readForecast(await answer.text());
   }
@@ -262,6 +258,12 @@ export class Lab {
 function checkRules(rules: readonly Rule[], numbers: number): void {
   must(whole(rules.length, 1, LIMITS.rules), `There are not 1 to ${String(LIMITS.rules)} rules`);
   must(rules.length * numbers <= MOST_NUMBERS, "So many rules over so many bars need too much memory");
+}
+
+function keyOf({ time, close, volume }: Bars): string {
+  const numbers = new Float64Array(3 * time.length);
+  [time, close, volume].forEach((row, i) => { numbers.set(row, i * time.length); });
+  return sha256(new Uint8Array(numbers.buffer)).slice(0, 16);
 }
 
 const pathOf = ({ metrics, net }: Pick<Measured, "metrics" | "net">): Path => ({ metrics, capital: capitalOf(net) });

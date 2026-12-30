@@ -33,11 +33,13 @@ test.afterAll(async () => {
 const parts = (files: Golden, shifted = false) =>
   page.evaluate(([given, late]) => (window as InPage).tools.parts(given, late), [files, shifted] as const);
 const studies = (files: Golden) => page.evaluate((given) => (window as InPage).tools.studies(given), files);
+const randomStudies = (files: Golden) =>
+  page.evaluate((given) => (window as InPage).tools.randomStudies(given), files);
 
 test("the engine gives the answers of Python", async ({ browserName }) => {
-  const outcomes = { ...(await parts(golden)), studies: await studies(golden) };
+  const outcomes = { ...(await parts(golden)), studies: await studies(golden), randomStudies: await randomStudies(golden) };
   const rows = Object.entries(outcomes);
-  expect(rows).toHaveLength(10);
+  expect(rows).toHaveLength(11);
   for (const [name, { wrong, exact, near }] of rows) {
     expect(wrong, name).toEqual([]);
     expect(exact + near, name).toBeGreaterThan(10);
@@ -70,6 +72,8 @@ test("one changed golden value is noticed, wherever it is", async () => {
   const files = structuredClone(golden) as Open<Golden>;
   files.studies[2]!.audits[5]!.answer.trials++;
   expect((await studies(files)).wrongs).toBe(1);
+  files["random-studies"][0]!.audits[0]!.answer.trials++;
+  expect((await randomStudies(files)).wrongs).toBe(1);
 });
 
 test("a shift of all bars by one is noticed", async () => {
@@ -123,6 +127,19 @@ test("a file of the user is read in the worker", async () => {
   });
   expect(found.closes).toEqual([1, 2]);
   expect(found.bad).toMatchObject({ kind: "refused", problems: [{ line: 2, code: "not-a-number", text: "x" }] });
+});
+
+test("a file that is gone gives an error of the engine", async () => {
+  const code = await page.evaluate(async () => {
+    const { connect, isEngineError } = (window as InPage).tools;
+    const engine = connect();
+    const gone = new Blob(["x"]);
+    gone.arrayBuffer = () => Promise.reject(new DOMException("It was moved", "NotReadableError"));
+    const found = await engine.readCsv(gone, "a.csv").catch((error: unknown) => (isEngineError(error) ? error.code : "other"));
+    engine.close();
+    return found;
+  });
+  expect(code).toBe("failed");
 });
 
 test("nothing was asked of another host, and no policy was broken", () => {

@@ -4,10 +4,11 @@ import json
 import math
 
 import pytest
+from pydantic import BaseModel
 
 from fluke.data.synthetic import Weather, World, market
 from fluke.honesty.verdict import NoVerdict, Reason
-from fluke.report import Forecast, Report, report
+from fluke.report import Answers, Coverage, Forecast, Report, Rise, report
 from studies import golden, lab_tables, lab_types
 
 TOLERANCE = 1e-9
@@ -91,3 +92,24 @@ def test_a_forecast_with_a_range_the_wrong_way_round_is_refused() -> None:
         Forecast.model_validate(forecast)
     period["ranges"] = [{"promised": 0.9, "low": -0.1, "high": 0.1}]
     assert Forecast.model_validate(forecast).version == 1
+
+
+@pytest.mark.parametrize(
+    ("part", "values"),
+    [
+        (Rise, {"low": 0.9, "high": 0.1}),
+        (Answers, {"answered": 1, "right": 5}),
+        (Coverage, {"regime": "all", "promised": 0.9, "kept": 90, "periods": 10}),
+    ],
+)
+def test_a_forecast_that_contradicts_itself_is_refused(
+    part: type[BaseModel], values: dict[str, object]
+) -> None:
+    with pytest.raises(ValueError, match=r"than|above"):
+        part.model_validate(values)
+
+
+@pytest.mark.parametrize("limit", [{"exclusiveMinimum": 0}, {"maxLength": 3}, {"format": "uri"}])
+def test_a_limit_that_the_lab_would_not_check_is_an_error(limit: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="There is no rule for"):
+        lab_types.code({"type": "string", **limit})

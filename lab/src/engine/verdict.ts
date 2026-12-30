@@ -8,7 +8,7 @@ import type { Costs, Estimate, HonestRule, Judgement, Method, MethodName, Reason
 import { FinalResults, Results } from "./backtest.ts";
 import { groupCount, groupSums } from "./dependence.ts";
 import { GROUPS, isFree } from "./engine.ts";
-import type { LeakReport } from "./leakage.ts";
+import { LeakReport } from "./leakage.ts";
 import type { Kept } from "./ledger.ts";
 import { BLOCKS, MIN_VARIANTS, overfittingProbability } from "./overfitting.ts";
 import type { Pulse } from "./pulse.ts";
@@ -47,6 +47,7 @@ export class Evidence {
 
   static of(results: Results, report: LeakReport | null): Evidence | Reason {
     if (!Results.made(results)) throw new Error("Results come from the engine only");
+    if (report && !LeakReport.made(report)) throw new Error("Look-ahead reports come from the engine only");
     const { prices, rules, costs, trials, returns, ledger } = results;
     if (!report?.covers(prices.search, rules)) return "not checked for look-ahead";
     if (report.outcome === "leak") return "uses bars that were not known yet";
@@ -151,7 +152,7 @@ export function distinct(sums: readonly Floats[]): number[] {
 /** Everything that the ledger knows, seen from the chosen variant. */
 function studyOf({ results, chosen }: Evidence): Trials {
   const { ledger, prices, costs, trials } = results;
-  const all = ledger.measured(costs);
+  const all = ledger.measured(prices, costs);
   const own = all.get(prices.id)!;
   all.delete(prices.id);
   const ratios = ratiosOf(own, results.returns[0]!.length);
@@ -187,7 +188,7 @@ export async function judge(evidence: Evidence, final: FinalResults | null, puls
   const { results, chosen } = evidence;
   const { prices, costs, ledger, trials } = results;
   const trial = trials[chosen]!;
-  const count = ledger.count(prices.id).trials;
+  const count = ledger.count(prices).trials;
   const tests = await luckTests(results.returns, seed, pulse, studyOf(evidence));
   const year = prices.barsPerYear;
   const methods = [
@@ -204,10 +205,11 @@ export async function judge(evidence: Evidence, final: FinalResults | null, puls
     { name: "costs", before: gross, after: net },
     { name: "number of trials", before: net, after: left },
   ];
-  const opening = final?.opening ?? ledger.openings.at(-1) ?? null;
+  const opening = final?.opening ?? ledger.openings(prices).at(-1) ?? null;
   if (final) {
-    if (!FinalResults.made(final) || final.trial !== trial || !sameCosts(final.costs, costs) || !ledger.holds(final.opening))
-      throw new Error("The new data belong to another rule, study or cost model");
+    const belongs = final.market === prices.id && final.trial === trial && sameCosts(final.costs, costs);
+    if (!FinalResults.made(final) || !belongs || !ledger.holds(final.opening))
+      throw new Error("The new data belong to another rule, market, study or cost model");
     const { net: fresh } = final.run;
     const varies = !Number.isNaN(sharpeRatio(fresh));
     // Bars that were known say nothing. What the rule had reached in new ones before still counts.

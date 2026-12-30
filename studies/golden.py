@@ -18,14 +18,14 @@ import numpy as np
 
 from fluke.compiled import Floats
 from fluke.data import tables
-from fluke.data.bars import Bars, Market
+from fluke.data.bars import Bars, Market, Origin
 from fluke.data.checks import guess_calendar, inspect, moment
 from fluke.data.nulls import permuted
 from fluke.data.synthetic import PlantedSignal, SignalKind, Weather, World, market
 from fluke.engine.costs import CostModel
 from fluke.engine.run import Metrics, _measured, checksums
 from fluke.honesty.dependence import block_length, group_count, group_sums, student_quantile
-from fluke.honesty.final import FinalResults, open_final_period
+from fluke.honesty.final import MIN_FINAL_RETURNS, FinalResults, open_final_period
 from fluke.honesty.leakage import Leak, LeakReport, look_for_leaks
 from fluke.honesty.ledger import Ledger
 from fluke.honesty.sharpe import NORMAL, record
@@ -120,6 +120,7 @@ def make(world: Json) -> Market:
             weather=Weather(world["weather"]),
             bars=world["searchReturns"] + world["finalReturns"] + 1,
             seed=world["seed"],
+            volatility=world.get("volatility", 0.01),
             signal=signal and PlantedSignal(**{**signal, "kind": SignalKind(signal["kind"])}),
         )
     )
@@ -372,6 +373,7 @@ def _leak_report(report: LeakReport) -> Json:
 def studies() -> Json:
     """Whole studies: several questions one after the other, all with the same ledger."""
     skill = lab_world("clusters", 0, 1500, 1000, ("momentum", 5, 4.0))
+    more = lab_world("clusters", 1, 1500, 1000, ("momentum", 5, 2.0))
     luck = lab_world("random-walk", 4, 756, 504)
     other = lab_world("heavy-tails", 5, 756, 504)
     short = lab_world("random-walk", 6, 400, 200)
@@ -394,6 +396,27 @@ def studies() -> Json:
             (luck, [{**peek, "peek": False}], COSTS, True),
         ],
         "refused": [(short, momentum, COSTS, True), (luck, momentum, free, True)],
+        # A part of the new data was searched before, as the end of a longer market.
+        "a longer market first": [
+            (lab_world("random-walk", 4, 900, 360), grid()[:3], COSTS, False),
+            (luck, grid()[:3], COSTS, True),
+        ],
+        "new data of two markets": [
+            (skill, momentum[:3], CHEAP, True),
+            (more, momentum[:3], CHEAP, True),
+            (skill, momentum[3:6], CHEAP, False),
+        ],
+        "other costs in between": [
+            (luck, coins(20, hold=2, seed=1), COSTS, False),
+            (luck, coins(20, hold=2, seed=1), CHEAP, False),
+            (luck, grid()[:3], COSTS, False),
+        ],
+        "as short as it may be": [
+            (lab_world("clusters", 7, 499, 100), momentum[:3], CHEAP, True),
+            (lab_world("clusters", 8, 500, 99), momentum[:3], CHEAP, True),
+            (lab_world("clusters", 9, 500, 100), momentum[:3], CHEAP, True),
+        ],
+        "nothing is left": [(luck, momentum[:1], {**free, "fee": 0.5}, True)],
     }
     return [
         {"name": name, "audits": _audits([_question(*question) for question in plan])}
@@ -417,11 +440,16 @@ def _audits(questions: list[Json]) -> list[Json]:
                 LabRules.of(question["rules"]),
                 CostModel(**question["costs"]),
                 ledger,
-                final=whole if question["openFinal"] else None,
+                final=whole if question["openFinal"] and _is_enough(whole, prices) else None,
             )
             answer = {"verdict": _verdict(verdict), "trials": ledger.trials()}
             found.append({**question, "answer": answer})
     return found
+
+
+def _is_enough(whole: Market, prices: Market) -> bool:
+    """The lab does not open new data that are too short. Python would call it an error."""
+    return len(whole.bars) - len(prices.bars) >= MIN_FINAL_RETURNS
 
 
 def _verdict(verdict: Verdict) -> Json:
@@ -461,24 +489,196 @@ def finals() -> Json:
     """One rule in the new data."""
     found = []
     with tempfile.TemporaryDirectory() as folder:
-        for number, variant in ((0, 1), (2, 6), (3, 15), (4, 20)):
+        free = {"fee": 0.0, "spread": 0.0, "slippage": 0.0}
+        for number, variant, costs in (
+            *((0, 1, COSTS), (2, 6, COSTS), (3, 15, COSTS), (4, 20, COSTS)),
+            (0, 5, {**free, "fee": 0.5}),  # The first full turn costs everything.
+        ):
             world = WORLDS[number]
             whole = make(world)
-            ledger = Ledger.new(Path(folder) / f"{number}.ledger")
+            ledger = Ledger.new(Path(folder) / f"{number} {variant}.ledger")
             strategy = LabRules.of(grid())
             opened: FinalResults = open_final_period(
-                whole, world["searchReturns"] + 1, strategy, variant, CostModel(**COSTS), ledger
+                whole, world["searchReturns"] + 1, strategy, variant, CostModel(**costs), ledger
             )
             found.append(
                 {
                     "market": number,
                     "rule": grid()[variant],
-                    "costs": COSTS,
+                    "costs": costs,
                     "returns": opened.returns,
                     "value": opened.value,
                 }
             )
     return found
+
+
+def recipe(kind: str, seed: int, rows: int) -> Floats:
+    """Closes for a file, made of uniform numbers with + - * and / only.
+
+    So the lab can make the same file to the last bit, and it needs no room here. They have what
+    made-up markets do not: ties, stretches without a move, jumps, and moves that ruin a rule.
+    """
+    random = np.random.default_rng([seed, rows])
+    closes = [100.0]
+    for t in range(1, rows):
+        u, v = random.random(2).tolist()
+        last, move = closes[-1], (u - 0.5) * 0.03
+        match kind:
+            case "ticks":
+                new = last + math.floor(u * 3 - 1) * 0.25
+            case "still":
+                new = last if v < 0.8 else last * (1 + move)
+            case "jumps":
+                new = last * (1 + move) * (1 if v > 0.01 else 300 if v < 0.005 else 1 / 300)
+            case "turns":
+                new = 101.0 if t % 2 else 100.0
+            case "trend":
+                new = last * (1.002 + move)
+            case "flat":
+                new = 100.0 if t < rows * 0.7 else 100.0 + t % 7
+            case "leap":  # A rise, a short fall, and then three times the price at once.
+                at = t / rows
+                if at >= 0.575 > (t - 1) / rows:
+                    new = last * 3
+                else:
+                    new = last * (0.99 if 0.56 < at < 0.575 else 1.006 + move)
+            case other:
+                raise ValueError(f"There is no recipe {other}")
+        closes.append(min(max(new, 1.0), 1e60))
+    return np.array(closes)
+
+
+KINDS: Final = ("ticks", "still", "jumps", "turns", "trend", "flat", "leap")
+
+
+def _file(made: Json) -> tuple[Market, int]:
+    """A market as the lab makes it of a file: the last 40 % are new, if they are enough."""
+    closes = recipe(made["kind"], made["seed"], made["rows"]).tolist()
+    days = np.arange(len(closes)) + np.datetime64("2001-01-01")
+    text = "date,close\n" + "".join(
+        f"{day},{close!r}\n" for day, close in zip(days, closes, strict=True)
+    )
+    bars, _ = tables.parse(text.encode())
+    years = float((bars.time[-1] - bars.time[0]) / tables.YEAR)
+    whole = Market(
+        name="file", bars=bars, bars_per_year=(len(bars) - 1) / years, origin=Origin(source="file")
+    )
+    fresh = math.floor(len(bars) * 0.4)
+    return whole, len(bars) - (fresh if fresh >= MIN_FINAL_RETURNS else 0)
+
+
+class _Dice:
+    """Draws questions. What is common in practice comes often, and the limits come, too."""
+
+    def __init__(self, seed: int) -> None:
+        self._random = np.random.default_rng(seed)
+
+    def among(self, first: int, last: int) -> int:
+        return int(self._random.integers(first, last + 1))
+
+    def pick(self, *choices: Json) -> Json:
+        return choices[self.among(0, len(choices) - 1)]
+
+    def chance(self, share: float) -> bool:
+        return bool(self._random.random() < share)
+
+    def rule(self, bars: int, *, coin: bool) -> Rule:
+        longest = min(1000, max(3, self.pick(5, 30, 30, 200, bars + 5)))
+        family = self.pick("crossings", "momentum", "breakouts", "band-reversal", "coin-flips")
+        if family == "coin-flips" and coin:
+            seed = self.pick(self.among(0, 5), 2**53 - 1)
+            hold = self.among(1, longest)
+            return {"family": family, "hold": hold, "seed": seed, "coin": self.among(0, 30)}
+        if family == "crossings":
+            long = self.among(2, longest)
+            return {"family": family, "short": self.among(1, long - 1), "long": long}
+        if family == "band-reversal":
+            width = self.pick(0.01, 0.5, 1.0, 1.5, 2.0, 100.0)
+            return {"family": family, "bars": self.among(2, longest), "width": width}
+        return {"family": self.pick("momentum", "breakouts"), "bars": self.among(1, longest)}
+
+    def rules(self, bars: int) -> list[Rule]:
+        peeks = self.chance(0.08)
+        # What is left of a coin without a mistake that it cannot make is another try in Python.
+        rules = [self.rule(bars, coin=not peeks) for _ in range(self.pick(1, 1, 2, 5, 12))]
+        if peeks:
+            rules = [{**rule, "peek": True} if self.chance(0.5) else rule for rule in rules]
+        return rules + rules[:2] if self.chance(0.15) else rules
+
+    def costs(self) -> Json:
+        fee, spread, slippage = self.pick(
+            (0.0, 0.0, self.pick(0.1, 1.0, 10.0)),
+            (self.pick(0.5, 0.3), self.pick(0.5, 0.0), 0.0),
+            (1e-300, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            *((self.pick(0.0, 1e-4, 1e-3), self.pick(2e-4, 4e-4), self.pick(0.0, 0.1)),) * 6,
+        )
+        return {"fee": fee, "spread": spread, "slippage": slippage}
+
+    def market(self) -> Json:
+        if self.chance(0.5):
+            rows = self.pick(self.among(5, 300), 834, 836, 1000, *(self.among(840, 1800),) * 4)
+            return {"kind": self.pick(*KINDS), "seed": self.among(0, 1000), "rows": rows}
+        old = self.pick(499, 500, 501, 512, 640, self.among(2, 700), *(self.among(500, 1500),) * 4)
+        new = self.pick(0, 99, 100, 101, *(self.among(100, 500),) * 3)
+        world = lab_world(self.pick(*Weather).value, self.among(0, 2**53 - 1), old, new)
+        world["volatility"] = self.pick(0.01, 0.01, 0.02, 1e-6)
+        if self.chance(0.6):
+            kind = self.pick(*SignalKind).value
+            bars = 1 if kind == "hidden" else self.pick(1, 2, 5, 30)
+            world["signal"] = {"kind": kind, "bars": bars, "sharpe": self.pick(1.0, 3.0, 6.0, 20.0)}
+        return world
+
+
+def random_studies() -> Json:
+    """A few hundred questions that nobody has chosen."""
+    dice = _Dice(5)
+    found = []
+    for _ in range(130):
+        given = [dice.market() for _ in range(dice.among(1, 2))]
+        made = [
+            _file(one) if "kind" in one else (make(one), one["searchReturns"] + 1) for one in given
+        ]
+        audits: list[Json] = []
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = Ledger.new(Path(folder) / "study.ledger")
+            for _ in range(dice.among(1, 4)):
+                number = dice.among(0, len(given) - 1)
+                whole, old = made[number]
+                rules, costs, opens = dice.rules(old), dice.costs(), dice.chance(0.6)
+                prices = dataclasses.replace(whole, bars=whole.bars[:old], truth=None)
+                final = whole if opens and _is_enough(whole, prices) else None
+                try:
+                    verdict = audit(
+                        prices, LabRules.of(rules), CostModel(**costs), ledger, final=final
+                    )
+                except ValueError as error:
+                    # The package has no answer if a leaking rule earns the same at every bar.
+                    if "do not vary" not in str(error):
+                        raise
+                    break
+                question = {"market": number, "rules": rules, "costs": costs, "openFinal": opens}
+                answer = {**_short(verdict), "trials": ledger.trials()}
+                audits.append({**question, "answer": answer})
+        found.append({"markets": given, "audits": audits})
+    return found
+
+
+def _short(verdict: Verdict) -> Json:
+    """A verdict without what follows from the rest."""
+    answer = _verdict(verdict)
+    after = [step["after"] and step["after"]["value"] for step in answer["steps"]]
+    if not isinstance(verdict, Judgement):
+        return {"reason": answer["reason"], "after": after}
+    return {
+        "conclusion": answer["conclusion"],
+        "variant": answer["variant"],
+        "methods": [[method["name"], method["value"]] for method in answer["methods"]],
+        "after": after,
+        "effectiveTrials": answer["effectiveTrials"],
+        "final": [answer["finalKnown"], answer["finalEarlier"]],
+    }
 
 
 GOOD: Final = {
@@ -489,6 +689,8 @@ GOOD: Final = {
     "milliseconds": "timestamp,close\n1704067200000,100\n1704070800000,101\n1704078000000,.5e2\n",
     "microseconds": "timestamp,close\n1704067200000000,100\n1704070800000001,101\n",
     "newest first": "date,close\n20240103,3\n20240102,2\n20240101,1\n",
+    "microseconds that are no whole milliseconds": "timestamp,close\n"
+    + "".join(f"{1234567890123457 + 61_000_007 * row},{row + 1}\n" for row in range(60)),
     "a line twice": "date,close\n2024-01-01,1\n2024-01-02,2\n2024-01-02,2.0\n2024-01-03,3\n",
     "quotes": '"date","close","note"\n2024-01-01,"1","a ""b"", c"\n2024-01-02,"2","two\nlines"\n',
     "a jump": "date,close\n"
@@ -510,6 +712,11 @@ BAD: Final = {
     "too large a number": "date,close\n2024-01-01,1\n2024-01-02,1e999\n",
     "prices": "date,close,high,low\n2024-01-01,1,2,1\n2024-01-02,-1,2,1\n2024-01-03,3,2,1\n"
     "2024-01-04,1,2,0\n",
+    "newest first with a bad time": "date,close\n"
+    + "".join(f"2024-01-{day:02},5\n" for day in range(28, 0, -1))
+    + "oops,5\n",
+    "two forms of a time in one": "date,close\n2024-01-01T1000:00,1\n2024-01-01T10:0000,1\n"
+    "0001-01-01T00:30+01:00,1\n2024-01-01T10:00:00,1\n2024-01-01T100100,1\n",
     "a leap": "date,close\n2024-01-01,1\n2024-01-02,1001\n2024-01-03,1001\n",
     "order": "date,close\n2024-01-01,1\n2024-01-03,1\n2024-01-02,1\n2024-01-04,1\n2024-01-04,2\n",
     "open quotes": 'date,close\n2024-01-01,"1\n2024-01-02,2\n',
@@ -559,6 +766,7 @@ FILES: Final[dict[str, Callable[[], Json]]] = {
     "leaks": leaks,
     "finals": finals,
     "studies": studies,
+    "random-studies": random_studies,
     "files": files,
 }
 

@@ -52,13 +52,13 @@ export function makeBars(world: World): Bars {
 }
 
 /** The closes of a world, and the random numbers for everything else. */
-export function closesOf(world: World): { close: Float64Array; shapes: Random } {
+export function closesOf(world: World, seeds: readonly number[] = [world.seed]): { close: Float64Array; shapes: Random } {
   const volatility = world.volatility ?? 0.01;
   const bars = world.searchReturns + world.finalReturns + 1;
   const n = bars + WARM_UP;
   // Every part has its own stream, so the noise stays the same when a signal is planted.
-  const noise = new Random([world.seed], 0);
-  const states = new Random([world.seed], 1);
+  const noise = new Random(seeds, 0);
+  const states = new Random(seeds, 1);
   const shocks = new Float64Array(n);
   const heavy = world.weather === "heavy-tails";
   const divisor = Math.sqrt(CUT_VARIANCE);
@@ -68,13 +68,13 @@ export function closesOf(world: World): { close: Float64Array; shapes: Random } 
     shocks[t] = heavy ? cut / divisor : cut;
   }
   const scale = scales(world, volatility, states, n);
-  const signal = planted(world.signal, volatility, new Random([world.seed], 2), n);
+  const signal = planted(world.signal, volatility, new Random(seeds, 2), n);
   const clusters = world.weather === "clusters";
   const all = walk(shocks, scale, signal, clusters ? GARCH.shock : 0, clusters ? GARCH.memory : 0);
   const close = all.slice(WARM_UP);
   const first = close[0]!;
   for (let t = 0; t < bars; t++) close[t] = (close[t]! / first) * FIRST_PRICE;
-  return { close, shapes: new Random([world.seed], 3) };
+  return { close, shapes: new Random(seeds, 3) };
 }
 
 function scales(world: World, volatility: number, random: Random, n: number): Float64Array {
@@ -135,9 +135,9 @@ function walk(
 }
 
 /** The same returns in a random order, each exactly once, as `fluke.data.nulls.permuted`. */
-export function permuted(close: Float64Array, seed: number): Float64Array {
+export function permuted(close: Float64Array, ...seeds: number[]): Float64Array {
   const order = Int32Array.from({ length: close.length - 1 }, (_, i) => i + 1);
-  new Random([seed]).shuffle(order);
+  new Random(seeds).shuffle(order);
   const other = new Float64Array(close.length);
   other[0] = close[0]!;
   let growth = 1;

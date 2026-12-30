@@ -49,12 +49,12 @@ export interface Measured {
   readonly row: Float64Array;
 }
 
-/** `held` is the position before the first bar. */
+/** Before `from` a rule trades as anywhere else, but nothing of it is counted. So it brings along the
+ * position that it holds, and its ruin. */
 export function measured(
-  signals: Float64Array, returns: Float64Array, rates: Float64Array, barsPerYear: number,
-  held = 0,
+  signals: Float64Array, returns: Float64Array, rates: Float64Array, barsPerYear: number, from = 0,
 ): Measured {
-  const bars = returns.length;
+  const bars = returns.length - from;
   const net = new Float64Array(bars);
   const row = new Float64Array(GROUPS + 1);
   let growth = 0;
@@ -66,8 +66,8 @@ export function measured(
   let turnover = 0;
   let exposure = 0;
   let paid = 0;
-  let position = held;
-  let ruined = false;
+  let position = from > 0 ? signals[from - 1]! : 0;
+  let ruined = isRuined(signals, returns, rates, from);
   let group = 0;
   let end = Math.floor(bars / GROUPS);
   let part = 0;
@@ -78,16 +78,16 @@ export function measured(
       part = 0;
       end = Math.floor(((group + 1) * bars) / GROUPS);
     }
-    const wanted = signals[t]!;
+    const wanted = signals[from + t]!;
     let earned = 0;
     if (!ruined) {
       const change = Math.abs(wanted - position);
-      const cost = change * rates[t]!;
+      const cost = change * rates[from + t]!;
       position = wanted;
       turnover += change;
       exposure += Math.abs(position);
       paid += cost;
-      earned = position * returns[t]! - cost;
+      earned = position * returns[from + t]! - cost;
       if (earned <= -1) {
         earned = -1;
         ruined = true;
@@ -131,14 +131,26 @@ export function capitalOf(net: Float64Array): Float64Array {
   return capital;
 }
 
-/** The capital at the end of the bars `from` to `to`, beginning with 1, and nothing else. For
- * thousands of runs of which only this is needed. */
+/** Whether a rule has lost everything before bar `end`. */
+function isRuined(signals: Float64Array, returns: Float64Array, rates: Float64Array, end: number): boolean {
+  let position = 0;
+  for (let t = 0; t < end; t++) {
+    const wanted = signals[t]!;
+    if (wanted * returns[t]! - Math.abs(wanted - position) * rates[t]! <= -1) return true;
+    position = wanted;
+  }
+  return false;
+}
+
+/** The capital at the end, beginning with 1 at the bar `from`, and nothing else. For thousands of
+ * runs of which only this is needed. */
 export function finalCapital(
-  signals: Float64Array, returns: Float64Array, rates: Float64Array, from: number, to: number,
+  signals: Float64Array, returns: Float64Array, rates: Float64Array, from: number,
 ): number {
+  if (isRuined(signals, returns, rates, from)) return 1;
   let capital = 1;
   let position = from > 0 ? signals[from - 1]! : 0;
-  for (let t = from; t < to; t++) {
+  for (let t = from; t < returns.length; t++) {
     const wanted = signals[t]!;
     const net = wanted * returns[t]! - Math.abs(wanted - position) * rates[t]!;
     if (net <= -1) return 0;

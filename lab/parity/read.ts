@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Golden } from "./golden.ts";
 
 const NAMES = [
-  "random", "distributions", "markets", "runs", "positions", "statistics", "leaks", "finals", "studies", "files",
+  "random", "distributions", "markets", "runs", "positions", "statistics", "leaks", "finals", "studies", "random-studies", "files",
 ] as const satisfies readonly (keyof Golden)[];
 
 export function readGolden(): Golden {

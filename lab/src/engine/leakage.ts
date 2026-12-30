@@ -21,7 +21,7 @@ const JUMPS = 3;
 const LIMIT = 1000 * (1 - 1e-9);
 const FUTURES = ["rise", "fall", "noise"] as const;
 
-/** What was found out about rules in one market. Only `lookForLeaks` can make one, so a verdict
+/** What was found out about rules in one market. Only `of` can make one, so a verdict
  * can rely on it. */
 export class LeakReport implements LookAheadReport {
   readonly #market: Bars;
@@ -31,6 +31,7 @@ export class LeakReport implements LookAheadReport {
   readonly first: Leak | null;
   readonly largest: Leak | null;
   readonly changes: number;
+  readonly #own: undefined;
 
   private constructor(market: Bars, rules: readonly Rule[], places: number, leaks: readonly Leak[], changes: number) {
     this.#market = market;
@@ -40,6 +41,11 @@ export class LeakReport implements LookAheadReport {
     this.first = pick(leaks, (one, best) => one.bar < best.bar);
     this.largest = pick(leaks, (one, best) => one.size > best.size);
     this.changes = changes;
+  }
+
+  /** Whether the engine made this object, and not somebody who copied its shape. */
+  static made(report: object): boolean {
+    return #own in report;
   }
 
   /** Whether the report is about all of these rules in this very market. */

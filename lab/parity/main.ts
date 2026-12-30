@@ -2,7 +2,7 @@
 import * as Comlink from "comlink";
 import { EngineError, connect } from "../src/engine/client.ts";
 import type { Golden } from "./golden.ts";
-import { compareStudies } from "./studies.ts";
+import { compareRandomStudies, compareStudies } from "./studies.ts";
 import type { Work } from "./worker.ts";
 
 const tools = {
@@ -12,14 +12,8 @@ const tools = {
     const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
     return Comlink.wrap<Work>(worker).compare(golden, shifted);
   },
-  studies: async (golden: Golden) => {
-    const engine = connect();
-    try {
-      return await compareStudies(golden, engine);
-    } finally {
-      engine.close();
-    }
-  },
+  studies: (golden: Golden) => compareStudies(golden, connect),
+  randomStudies: (golden: Golden) => compareRandomStudies(golden, connect),
 };
 export type Tools = typeof tools;
 

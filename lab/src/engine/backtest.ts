@@ -1,6 +1,6 @@
 /** Runs rules in a market. Every one is counted in the ledger before anything is computed. */
-import type { Costs, HonestRule, Metrics, Rule } from "./api.ts";
-import { type Bars, marksOf, returnsOf } from "./bars.ts";
+import { type Costs, type HonestRule, LIMITS, type Metrics, type Rule } from "./api.ts";
+import { type Bars, returnsOf } from "./bars.ts";
 import { FREE, type Measured, isFree, measured, ratesOf } from "./engine.ts";
 import { must } from "./errors.ts";
 import type { Ledger, Opening } from "./ledger.ts";
@@ -26,7 +26,7 @@ export interface Prices {
 
 export const newReturns = ({ search, whole }: Prices): number => whole.close.length - search.close.length;
 
-/** What rules did in the old data, with costs, and the same without. Only `backtest` can make it. */
+/** What rules did in the old data, with costs, and the same without. Only `of` can make it. */
 export class Results {
   readonly prices: Prices;
   readonly rules: readonly Rule[];
@@ -79,8 +79,9 @@ export class Results {
     for (let from = 0; from < rules.length; from += BATCH) {
       const some = rows.slice(from, from + BATCH).map((signals) => signals(search.close));
       const keys = some.map(signalKey);
-      isNew.push(...ledger.record(prices.id, keys, () => marksOf(search)));
-      pulse.tell("counted", ledger.count(prices.id).trials, ledger.count(prices.id).trials);
+      isNew.push(...ledger.record(prices, keys));
+      const { trials: counted } = ledger.count(prices);
+      pulse.tell("counted", counted, counted);
       // From here to `measure` nothing waits, so whatever was counted gets its result.
       const paid = some.map((signals) => measured(signals, bars, rates, barsPerYear));
       const gross = some.map((signals) => measured(signals, bars, none, barsPerYear));
@@ -96,9 +97,10 @@ export class Results {
   }
 }
 
-/** What one rule earned in the new data. Only `openFinalPeriod` can make it. */
+/** What one rule earned in the new data. Only `open` can make it. */
 export class FinalResults {
   readonly opening: Opening;
+  readonly market: string;
   readonly trial: string;
   readonly costs: Costs;
   readonly run: Measured;
@@ -106,8 +108,11 @@ export class FinalResults {
   readonly value: number;
   readonly #own: undefined;
 
-  private constructor(opening: Opening, trial: string, costs: Costs, run: Measured, value: number) {
+  private constructor(
+    opening: Opening, market: string, trial: string, costs: Costs, run: Measured, value: number,
+  ) {
     this.opening = opening;
+    this.market = market;
     this.trial = trial;
     this.costs = costs;
     this.run = run;
@@ -127,10 +132,11 @@ export class FinalResults {
    */
   static open(prices: Prices, rule: HonestRule, costs: Costs, ledger: Ledger): FinalResults {
     must((rule as Rule).peek !== true, "A rule that looks ahead cannot be tested in new data");
+    must(newReturns(prices) >= LIMITS.finalReturns, `New data need at least ${String(LIMITS.finalReturns)} returns`);
     const { search, whole, barsPerYear } = prices;
     const known = search.close.length;
     const trial = signalKey(signalsOf(rule)(search.close));
-    const opening = ledger.openFinal(newMarks(prices));
+    const opening = ledger.openFinal(prices);
     const run = finalRun(whole, known, rule, costs, barsPerYear);
     let value = 1;
     if (opening.isNew) {
@@ -139,22 +145,13 @@ export class FinalResults {
         value = Math.min(1, (1 - probabilityAbove(recordOf(run.net), 0)) * (opening.earlier + 1));
       ledger.closeFinal(opening, prices.id, trial, value);
     }
-    return new FinalResults(opening, trial, costs, run, value);
+    return new FinalResults(opening, prices.id, trial, costs, run, value);
   }
 }
 
-/** The marks of the new bars. */
-export function newMarks({ search, whole }: Prices): Set<string> {
-  const from = search.close.length - 1;
-  return marksOf({ time: whole.time.slice(from), close: whole.close.slice(from), volume: whole.volume });
-}
-
-/** A rule in the new data. The position of the last old bar is held already and costs nothing. */
+/** A rule in the new data. It brings along the position of the last old bar, which costs nothing
+ * again, and if it has lost everything before, it earns nothing any more. */
 export function finalRun(whole: Bars, known: number, rule: HonestRule, costs: Costs, barsPerYear: number): Measured {
-  const signals = signalsOf(rule)(whole.close);
-  const returns = returnsOf(whole.close);
-  const rates = ratesOf(costs, whole.close);
-  return measured(
-    signals.slice(known - 1), returns.slice(known - 1), rates.slice(known - 1), barsPerYear, signals[known - 2] ?? 0,
-  );
+  const { close } = whole;
+  return measured(signalsOf(rule)(close), returnsOf(close), ratesOf(costs, close), barsPerYear, known - 1);
 }

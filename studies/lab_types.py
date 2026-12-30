@@ -1,7 +1,9 @@
 """Writes the types of the published files for the lab: uv run python -m studies.lab_types
 
 The input is the JSON schema of the classes in `fluke.report`, and the output is code for Zod, which
-checks a file while it is read and gives the TypeScript types.
+checks a file while it is read and gives the TypeScript types. A limit that is not known
+here is an error. What the validators of the classes compare is not in the schema, so
+lab/src/engine/forecast.ts does it again.
 """
 
 import json
@@ -19,6 +21,15 @@ import * as z from "zod/mini";
 """
 LIMITS: Final = {"minimum": "z.gte", "maximum": "z.lte"}
 PLAIN: Final = {"string": "z.string()", "boolean": "z.boolean()", "null": "z.null()"}
+
+KNOWN: Final = {
+    *("$ref", "const", "enum", "anyOf", "oneOf", "type", "items", "properties", "required"),
+    *("additionalProperties", *LIMITS),
+    # These say nothing about what is allowed.
+    *("title", "description", "default", "discriminator"),
+}
+FORMATS: Final = {"date-time"}
+"""Texts in these formats are shown and not read."""
 
 type Schema = dict[str, Any]
 
@@ -38,7 +49,7 @@ def types() -> str:
         for needed in _references(definitions[name]):
             write(needed)
         written.append(
-            f"export const {name} = {_code(definitions[name])};\n"
+            f"export const {name} = {code(definitions[name])};\n"
             f"export type {name} = z.infer<typeof {name}>;\n"
         )
 
@@ -58,7 +69,11 @@ def _references(value: object) -> list[str]:
     ]
 
 
-def _code(schema: Schema) -> str:
+def code(schema: Schema) -> str:
+    """The code for one type."""
+    unknown = schema.keys() - KNOWN - {"format"}
+    if unknown or schema.get("format", "date-time") not in FORMATS:
+        raise ValueError(f"There is no rule for {sorted(unknown) or schema['format']} in {schema}")
     if "$ref" in schema:
         return str(schema["$ref"]).rpartition("/")[2]
     if "const" in schema:
@@ -67,19 +82,19 @@ def _code(schema: Schema) -> str:
         return f"z.enum({json.dumps(schema['enum'])})"
     for choice in ("anyOf", "oneOf"):
         if choice in schema:
-            return f"z.union([{', '.join(map(_code, schema[choice]))}])"
+            return f"z.union([{', '.join(map(code, schema[choice]))}])"
     kind = schema.get("type")
     if kind in ("number", "integer"):
         checks = [f"{check}({schema[name]:g})" for name, check in LIMITS.items() if name in schema]
-        code = "z.number()" if kind == "number" else "z.int()"
-        return code + (f".check({', '.join(checks)})" if checks else "")
+        number = "z.number()" if kind == "number" else "z.int()"
+        return number + (f".check({', '.join(checks)})" if checks else "")
     if kind == "array":
-        return f"z.array({_code(schema['items'])})"
+        return f"z.array({code(schema['items'])})"
     if kind == "object" and "properties" in schema:
-        parts = [f"  {name}: {_code(part)},\n" for name, part in schema["properties"].items()]
+        parts = [f"  {name}: {code(part)},\n" for name, part in schema["properties"].items()]
         return f"z.strictObject({{\n{''.join(parts)}}})"
     if kind == "object":
-        return f"z.record(z.string(), {_code(schema['additionalProperties'])})"
+        return f"z.record(z.string(), {code(schema['additionalProperties'])})"
     if kind in PLAIN:
         return PLAIN[kind]
     raise ValueError(f"There is no rule for {schema}")

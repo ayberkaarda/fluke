@@ -66,8 +66,7 @@ test("a try is counted before its result, and the same try only once", async () 
   const again = await lab.run({ ...request, rules: MOMENTUM.slice(2, 4) }, pulse);
   expect(again.count.trials).toBe(4);
   expect(again.rules.map(({ seenBefore }) => seenBefore)).toEqual([true, false]);
-  const ledger = new Ledger();
-  expect(() => { ledger.measure("m", COSTS, new Map([["x", new Float64Array(65)]])); }).toThrow("counted");
+  expect(() => { new Ledger().measure("m", COSTS, new Map([["x", new Float64Array(65)]])); }).toThrow("counted");
 });
 
 test("work that is cancelled leaves no try without its result", async () => {
@@ -76,11 +75,12 @@ test("work that is cancelled leaves no try without its result", async () => {
     if (done >= 200) own.stop();
   });
   const rules = Array.from({ length: 1000 }, (_, coin): HonestRule => ({ family: "coin-flips", hold: 1, seed: 1, coin }));
-  await expect(Results.of(prices(1, 9000), rules, COSTS, ledger, own)).rejects.toMatchObject({ code: "cancelled" });
-  const { trials } = ledger.count("m1");
+  const market = prices(1, 9000);
+  await expect(Results.of(market, rules, COSTS, ledger, own)).rejects.toMatchObject({ code: "cancelled" });
+  const { trials } = ledger.count(market);
   expect(trials).toBeGreaterThanOrEqual(200);
   expect(trials).toBeLessThan(1000);
-  expect(ledger.measured(COSTS).get("m1")!.missing).toBe(0);
+  expect(ledger.measured(market, COSTS).get("m1")!.missing).toBe(0);
 });
 
 test("there is no verdict without costs, and nothing is counted for it", async () => {
@@ -248,7 +248,7 @@ test("the short way to the final capital agrees with the engine", () => {
   const { close } = prices(3).search;
   const [signals, returns, rates] = [signalsOf(HONEST)(close), returnsOf(close), ratesOf(COSTS, close)];
   const { metrics } = measured(signals, returns, rates, 252);
-  expect(finalCapital(signals, returns, rates, 0, returns.length) - 1).toBeCloseTo(metrics.totalReturn, 10);
+  expect(finalCapital(signals, returns, rates, 0) - 1).toBeCloseTo(metrics.totalReturn, 10);
 });
 
 test("the checksum is SHA-256", () => {
