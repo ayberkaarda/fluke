@@ -1,0 +1,169 @@
+"""Prices of one instrument, and what is known about them."""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+from typing import Final, Self
+
+import numpy as np
+from numpy.typing import NDArray
+from pydantic import BaseModel, ConfigDict
+
+from fluke.compiled import Flags, Floats
+
+type Times = NDArray[np.datetime64]
+
+COLUMNS: Final = ("open", "high", "low", "close", "volume")
+MAX_BARS: Final = 2_000_000
+
+
+class DataError(ValueError):
+    """The prices cannot be used. The message says where and why."""
+
+
+def _frozen[T: np.generic](values: NDArray[T]) -> NDArray[T]:
+    """A copy that nobody can make writable again, because its memory is an immutable object."""
+    return np.frombuffer(values.tobytes(), dtype=values.dtype)
+
+
+@dataclass(frozen=True, eq=False)
+class Bars:
+    """Bars in the order of time. This is all that a strategy gets to see.
+
+    `time` is the moment in UTC at which a bar opens. A source that gives no open, high, low or
+    volume has NaN there; `close` is always a price.
+    """
+
+    time: Times
+    open: Floats
+    high: Floats
+    low: Floats
+    close: Floats
+    volume: Floats
+
+    def __post_init__(self) -> None:
+        for name in ("time", *COLUMNS):
+            array = np.asarray(
+                getattr(self, name), dtype="datetime64[us]" if name == "time" else np.float64
+            )
+            if array.ndim != 1 or len(array) != len(self.time):
+                raise DataError(f"The column {name} does not have one value for each bar")
+            object.__setattr__(self, name, _frozen(array))
+        if not 2 <= len(self) <= MAX_BARS:
+            raise DataError(f"There are {len(self)} bars, allowed are 2 to {MAX_BARS}")
+        if np.isnat(self.time).any():
+            raise DataError(f"Bar {_first(np.isnat(self.time))} has no time")
+        late = np.diff(self.time) <= np.timedelta64(0, "us")
+        if late.any():
+            raise DataError(f"Bar {_first(late) + 1} is not later than the bar before it")
+        for bad, reason in wrong_values(self.open, self.high, self.low, self.close, self.volume):
+            if bad.any():
+                raise DataError(f"Bar {_first(bad)}: {reason}")
+
+    def __len__(self) -> int:
+        return len(self.time)
+
+    def __getitem__(self, part: slice) -> Self:
+        return type(self)(self.time[part], *(getattr(self, name)[part] for name in COLUMNS))
+
+    @classmethod
+    def from_closes(cls, time: Times, close: Floats) -> Self:
+        """Bars of a source that gives nothing but one price for each time."""
+        unknown = np.full(len(close), np.nan)
+        return cls(time, unknown, unknown, unknown, close, unknown)
+
+    def returns(self) -> Floats:
+        """The relative change from each close to the next, one value less than there are bars."""
+        return self.close[1:] / self.close[:-1] - 1.0
+
+
+def _first(flags: Flags) -> int:
+    return int(np.argmax(flags))
+
+
+def wrong_values(
+    open_: Floats, high: Floats, low: Floats, close: Floats, volume: Floats
+) -> list[tuple[Flags, str]]:
+    """Which bars break a rule, with the reason, for every rule."""
+    found: list[tuple[Flags, str]] = [
+        (~(np.isfinite(close) & (close > 0)), "the close is not a positive number")
+    ]
+    for name, values in (("open", open_), ("high", high), ("low", low)):
+        bad = ~np.isnan(values) & ~(np.isfinite(values) & (values > 0))
+        found.append((bad, f"the {name} is not a positive number"))
+    bad = ~np.isnan(volume) & ~(np.isfinite(volume) & (volume >= 0))
+    found.append((bad, "the volume is negative or not a number"))
+    # Comparisons with NaN are false, so an unknown value breaks no rule.
+    outside = (low > high) | (open_ > high) | (close > high) | (open_ < low) | (close < low)
+    found.append((outside, "open or close is not between low and high"))
+    return found
+
+
+class FindingKind(StrEnum):
+    """What can be odd about prices that are still usable."""
+
+    MISSING_BARS = "missing-bars"
+    DUPLICATE = "duplicate"
+    PRICE_JUMP = "price-jump"
+    MISSING_VALUE = "missing-value"
+    REVERSED = "reversed"
+
+
+class Finding(BaseModel):
+    """Something odd in the prices. It is listed and never repaired silently."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: FindingKind
+    time: datetime
+    """The bar where it was found; for missing bars the last one before the gap."""
+    detail: str
+
+
+class Origin(BaseModel):
+    """Where the prices come from."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source: str
+    address: str | None = None
+    checksum: str | None = None
+    """SHA-256 of the file that was read."""
+    downloaded: datetime | None = None
+    synthetic: bool = False
+    """True only for prices that this program made up. Others must not be passed on."""
+
+
+@dataclass(frozen=True, eq=False)
+class Truth:
+    """The true answer of a market whose signal is known."""
+
+    description: str
+    """The settings that made the market, as JSON."""
+    sharpe: float
+    """Annual Sharpe ratio of the planted signal before costs, or 0 if there is none."""
+    signal: Floats | None = None
+    """The planted signal of each bar. It is known at the close of the bar."""
+
+    def __post_init__(self) -> None:
+        if self.signal is not None:
+            object.__setattr__(self, "signal", _frozen(np.asarray(self.signal, dtype=np.float64)))
+
+
+@dataclass(frozen=True, eq=False)
+class Market:
+    """Bars with their origin. Strategies get the bars only, never the true answer."""
+
+    name: str
+    bars: Bars
+    bars_per_year: float
+    origin: Origin
+    findings: tuple[Finding, ...] = field(default=())
+    truth: Truth | None = None
+
+    def __post_init__(self) -> None:
+        if not (np.isfinite(self.bars_per_year) and self.bars_per_year > 0):
+            raise DataError("The number of bars per year is not a positive number")
+        signal = None if self.truth is None else self.truth.signal
+        if signal is not None and len(signal) != len(self.bars):
+            raise DataError("The planted signal does not have one value for each bar")
