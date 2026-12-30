@@ -45,3 +45,4 @@ Small choices that are cheap to reverse. Larger ones are in [docs/adr](adr).
 | 2026-12-30 | `fluke run --report` writes the report and `fluke report` reads it | A command that computed everything again would open the final period twice |
 | 2026-12-30 | The commit in a result is the one of Fluke's own files, or none | An installed package does not know about the repository in which somebody happens to work |
 | 2026-12-30 | A release is a draft until a person publishes it, and the lab is not published without its forecast | Both would be seen by others at once |
+| 2026-12-30 | The lab gets its forecast from the published study by `python -m studies.lab_forecast` | Nothing is computed again, so the page and the study cannot say different things |
