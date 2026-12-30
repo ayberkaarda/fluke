@@ -32,6 +32,10 @@ KEPT_BYTES: Final = 2_000_000_000
 ROUNDING: Final = 1e-14
 """Returns are exact to about 1e-16. A result that varies less than this is taken as steady, and
 has no Sharpe ratio."""
+RUIN: Final = 1e-6
+"""If a bar leaves no more than this part of the capital, all of it counts as lost. Next to nothing
+the rounding of a return would decide whether something is left. A price that falls as far as
+prices may fall leaves a thousandth."""
 
 
 class StrategyError(ValueError):
@@ -381,7 +385,7 @@ def _run(signals: Floats, returns: Floats, rates: Floats, kept: Floats) -> Float
                 exposure += abs(position)
                 costs += cost
                 net = position * returns[t] - cost
-                if net <= -1.0:
+                if net <= RUIN - 1.0:
                     net = -1.0
                     ruined = True
                 step = np.log1p(net)

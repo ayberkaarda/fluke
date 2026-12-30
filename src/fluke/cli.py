@@ -27,6 +27,11 @@ SHOWN: Final = 10
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_show_locals=False)
 data = typer.Typer(no_args_is_help=True, help="Make, fetch and check prices.")
 app.add_typer(data, name="data")
+forecast = typer.Typer(
+    no_args_is_help=True,
+    help="Compare models with simple baselines. This is not investment advice.",
+)
+app.add_typer(forecast, name="forecast")
 
 
 def _show_version(wanted: bool) -> None:
@@ -292,7 +297,7 @@ def run(
         costs = CostModel(fee=fee, spread=spread, slippage=slippage)
         prices = store.load(market)
         later = None if final is None else store.load(final)
-        study = Ledger(ledger) if ledger.exists() else Ledger.new(ledger)
+        study = _opened(ledger)
         verdict = audit(
             prices,
             load_strategy(file),
@@ -339,6 +344,85 @@ def _told(verdict: Verdict) -> str:
         if verdict.disagreement:
             lines.append("  The methods disagree.")
     return "\n".join(lines)
+
+
+Prices = Annotated[
+    Path, typer.Option(exists=True, dir_okay=False, help="Prices that `fluke data` kept.")
+]
+Book = Annotated[
+    Path, typer.Option(dir_okay=False, help="The ledger of the study. Made if it is missing.")
+]
+
+
+@forecast.command("volatility")
+def forecast_sizes(market: Prices, ledger: Book) -> None:
+    """Forecast how far prices move over the next 5 bars, and say how often the ranges held.
+
+    The forecasts are written to the ledger. Use one that is not for strategies, as a forecast of
+    volatility counts there as a trial without a result.
+    """
+    from fluke.models import forecast_volatility  # noqa: PLC0415 - loads libraries others need not
+
+    try:
+        prices = store.load(market)
+        report = forecast_volatility(prices, _opened(ledger))
+    except ValueError as error:
+        raise _fail(error) from error
+    judged = report.judged
+    typer.echo(f"{prices.name}: {judged.stop - judged.start} judged bars, {report.trials} trials")
+    typer.echo("Loss against the mean of the past (below 0 is better), and what 90 % ranges held:")
+    held = report.held(report.reach)[:, report.levels.index(0.9)].mean(axis=1)
+    losses = report.losses[:, judged].mean(axis=1)
+    for model, loss, part in zip(report.models, losses - losses[0], held, strict=True):
+        typer.echo(f"  {model}: {loss:+.4f}, {part:.1%}")
+    typer.echo("Ranges of the boosted trees for the move over the 5 bars after the last one:")
+    for level, reach in zip(report.levels, report.reach[-1, :, -1], strict=True):
+        typer.echo(f"  {level:.0%}: up to {reach:.2%} to each side")
+
+
+@forecast.command("direction")
+def forecast_ways(
+    market: Prices,
+    ledger: Book,
+    fee: Annotated[float, typer.Option(help="Part of the traded amount, for example 0.001.")],
+    spread: Annotated[float, typer.Option(help="Between bid and ask, as such a part.")],
+    slippage: Annotated[float, typer.Option(help="Multiple of the usual size of a move.")],
+) -> None:
+    """Forecast whether the next bar goes up or down, and count how often that was right.
+
+    Every way to answer is a trial in the ledger. Expect about 50 %: in most markets the direction
+    can hardly be forecast.
+    """
+    from fluke.models import forecast_direction  # noqa: PLC0415 - loads libraries others need not
+
+    try:
+        costs = CostModel(fee=fee, spread=spread, slippage=slippage)
+        prices = store.load(market)
+        report = forecast_direction(prices, costs, _opened(ledger))
+    except ValueError as error:
+        raise _fail(error) from error
+    judged = report.judged
+    count = judged.stop - judged.start
+    typer.echo(f"{prices.name}: {count} judged bars, {report.results.trials} trials")
+    typer.echo(
+        "Right answers among those for bars that moved, and the share of all judged bars with"
+    )
+    typer.echo("an answer. The last word is what it says about the bar after the last one:")
+    words = {1: "up", -1: "down", 0: "no opinion"}
+    for answer, right, answered, last in zip(
+        report.answers, report.right(), report.answered(), report.signals[:, -1], strict=True
+    ):
+        told = f"{right:.1%} right, {answered:.1%} answered" if answered else "never answered"
+        typer.echo(f"  {answer}: {told}, {words[int(last)]}")
+    if report.chance is not None:
+        low, high = (float(end[-1]) for end in report.chance)
+        typer.echo(
+            f"Chance of a rise after the boosted trees, if the price moves: {low:.0%} to {high:.0%}"
+        )
+
+
+def _opened(ledger: Path) -> Ledger:
+    return Ledger(ledger) if ledger.exists() else Ledger.new(ledger)
 
 
 @app.command("bench")
