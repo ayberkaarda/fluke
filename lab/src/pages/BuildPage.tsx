@@ -291,7 +291,7 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
                     onBench((old) => pick(old, best.rule as BuiltRule));
                   }}
                 >
-                  {rich("build.best", { p: pct(total(best.gross)) })}
+                  <span>{rich("build.best", { p: pct(total(best.gross)) })}</span>
                 </button>
               )}
             </div>
