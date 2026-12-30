@@ -26,6 +26,8 @@ const choose = (page: Page, name: string, buffer: Buffer) =>
   page.locator("input[type=file]").setInputFiles({ name, mimeType: "text/csv", buffer });
 
 test("an engine that says nothing for ten seconds is replaced on request", async ({ page }) => {
+  // It waits for these ten seconds, and looks at the page twice.
+  test.slow();
   await page.goto("./standin.html?silent=run#rule");
   await expect(heading(page)).toHaveText("One moment.");
   await expect(heading(page)).toBeVisible();
