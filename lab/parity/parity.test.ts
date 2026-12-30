@@ -1,17 +1,14 @@
 // @vitest-environment node
-import { readFileSync } from "node:fs";
 import { beforeAll, expect, test } from "vitest";
 import type { Engine } from "../src/engine/api.ts";
 import { Lab } from "../src/engine/lab.ts";
 import { Pulse } from "../src/engine/pulse.ts";
-import type { Golden } from "./golden.ts";
 import { compareParts } from "./parts.ts";
+import { readGolden } from "./read.ts";
 import { compareStudies } from "./studies.ts";
 
-const NAMES = ["random", "distributions", "markets", "runs", "positions", "statistics", "leaks", "finals", "studies", "files"];
-const golden = Object.fromEntries(
-  NAMES.map((name) => [name, JSON.parse(readFileSync(`../golden/${name}.json`, "utf-8")) as unknown]),
-) as unknown as Golden;
+const golden = readGolden();
+const NAMES = Object.keys(golden);
 
 let parts: Awaited<ReturnType<typeof compareParts>>;
 beforeAll(async () => {

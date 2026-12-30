@@ -2,7 +2,7 @@
 
 /** Numbers that go through log, exp, a power or an angle differ in their last digits between
  * platforms. This is how far they may be apart, as a part of the expected value. */
-export const TOLERANCE = 1e-9;
+export const TOLERANCE = 1e-11;
 /** Below this size a difference counts as such, and not as a part of the value. */
 const SMALLEST = 1e-3;
 

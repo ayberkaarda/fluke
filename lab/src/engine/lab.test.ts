@@ -104,6 +104,8 @@ test("evidence needs a look-ahead check of these rules in this market", async ()
   expect(Evidence.of(results, await check())).toBeInstanceOf(Evidence);
 });
 
+/* eslint-disable @typescript-eslint/no-unsafe-class-instance-assignment, @typescript-eslint/no-misused-spread --
+   This test is about objects that only look like the ones of the engine. */
 test("the types and the engine refuse a verdict on anything but evidence", async () => {
   const results = await Results.of(prices(1), MOMENTUM, COSTS, new Ledger(), pulse);
   const report = await LeakReport.of(results.prices.search, MOMENTUM, pulse, new Map());
@@ -120,6 +122,7 @@ test("the types and the engine refuse a verdict on anything but evidence", async
   const coin: Rule = { family: "coin-flips", hold: 1, seed: 1, coin: 1, peek: true };
   expect(() => signalsOf(coin)).toThrow("cannot peek");
 });
+/* eslint-enable */
 
 test("a rule that peeks gets no verdict, and shows what is left of it", async () => {
   const { lab, study, market } = start();
