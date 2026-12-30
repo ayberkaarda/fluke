@@ -5,12 +5,30 @@ import { type Format, formatFor } from "./format.ts";
 import { type Lab, LabError, watched } from "./lab.ts";
 import type { PlaceName } from "./route.ts";
 
+/** Where a race stands. The time runs outside of React. */
+export interface Clock {
+  time: number;
+  /** Seconds left to look at the winner. */
+  wait: number;
+}
+
+/** What a place finds again when the visitor comes back to it without an address of its own. */
+export interface Visit {
+  race?: {
+    readonly seed: number;
+    readonly look: "crowd" | "paths";
+    readonly clock: Clock;
+  };
+  week?: number;
+}
+
 export interface Page {
   readonly lab: Lab;
   readonly locale: Locale;
   /** Changes when the worker was started again, so that everything is asked anew. */
   readonly round: number;
   readonly restart: () => void;
+  readonly visit: Visit;
   /** Whether the visitor has done anything yet. Before that no heading takes the focus. */
   readonly touched: { readonly current: boolean };
   readonly go: (place: PlaceName, query?: Readonly<Record<string, string>>) => void;
@@ -73,6 +91,21 @@ export function useStill(): boolean {
     };
   }, []);
   return still;
+}
+
+/** Follow the address if it changes while the place is open. */
+export function useAddress(
+  query: Readonly<Record<string, string>>,
+  follow: (query: Readonly<Record<string, string>>) => void,
+): void {
+  const last = useRef(query);
+  const latest = useRef(follow);
+  latest.current = follow;
+  useEffect(() => {
+    if (last.current === query) return;
+    last.current = query;
+    latest.current(query);
+  }, [query]);
 }
 
 export interface Asked<T> {

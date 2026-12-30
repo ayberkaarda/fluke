@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  extent,
   goodMonths,
   layout,
   leaderAt,
@@ -13,7 +14,7 @@ import {
 } from "../charts/race.ts";
 import { type Stage, stageOf, type Tag } from "../charts/stage.ts";
 import type { RaceResult } from "../engine/api.ts";
-import { useAsk, usePage, useStill, useWords, type Words } from "../lab/context.tsx";
+import { type Clock, useAddress, useAsk, usePage, useStill, useWords, type Words } from "../lab/context.tsx";
 import { COSTS } from "../lab/lab.ts";
 import { whole } from "../lab/route.ts";
 import { MONTH, RACE_SEED, racers, raceWorld } from "../lab/scenes.ts";
@@ -34,25 +35,22 @@ function phaseOf(race: RaceResult, time: number): Phase {
   return time < race.old.returns + race.fresh.returns ? "new" : "end";
 }
 
-/** Where the race stands. The time runs outside of React, which only hears of a new phase. */
-interface Clock {
-  time: number;
-  /** Seconds left to look at the winner. */
-  wait: number;
-}
-
 export function RacePage({ query }: { readonly query: Readonly<Record<string, string>> }) {
   const words = useWords();
   const { t, num, pct } = words;
-  const { note } = usePage();
+  const { note, visit } = usePage();
   const still = useStill();
-  const [seed, setSeed] = useState(() => whole(query["seed"], 1, 99_999, RACE_SEED));
-  const [look, setLook] = useState<RaceLook>(query["view"] === "paths" ? "paths" : "crowd");
+  // Without an address of its own the race stands where the visitor has left it.
+  const [before] = useState(() => (Object.keys(query).length === 0 ? visit.race : undefined));
+  const [seed, setSeed] = useState(() => before?.seed ?? seedIn(query));
+  const [look, setLook] = useState<RaceLook>(before?.look ?? lookIn(query));
   const [playing, setPlaying] = useState(false);
   const [phase, setPhase] = useState<Phase>("before");
   const box = useRef<HTMLDivElement>(null);
   const lead = useRef<HTMLDivElement>(null);
-  const clock = useRef<Clock>({ time: 0, wait: 0 });
+  const clock = useRef<Clock>(
+    before?.clock ?? (visit.race?.seed === seed ? visit.race.clock : { time: 0, wait: 0 }),
+  );
   const painter = useRef<RacePainter | null>(null);
   /** Whether the race begins as soon as its market is there. */
   const begin = useRef(false);
@@ -60,14 +58,32 @@ export function RacePage({ query }: { readonly query: Readonly<Record<string, st
   const { value, current, error, slow } = useAsk(
     `race ${String(seed)}`,
     (lab, options) =>
-      lab.keep(`race ${String(seed)}`, async (engine) => {
-        const market = await lab.market({ kind: "made", world: raceWorld(seed) }, options);
-        const study = await lab.study(`race ${String(seed)}`);
-        return engine.race({ study, market: market.id, rules: racers(seed), costs: COSTS, month: MONTH }, options);
-      }),
+      lab.keep(
+        `race ${String(seed)}`,
+        async (engine, own) => {
+          const place = { kind: "made", world: raceWorld(seed) } as const;
+          const market = await lab.market(place, own);
+          const study = await lab.study(`race ${String(seed)}`);
+          const race = await engine.race(
+            {
+              study,
+              market: market.id,
+              rules: racers(seed),
+              costs: COSTS,
+              month: MONTH,
+            },
+            own,
+          );
+          await lab.release(place);
+          return { seed, race };
+        },
+        options,
+      ),
     { keepOld: true },
   );
-  const race = value;
+  const race = value?.race ?? null;
+  /** The seed of the race on the page, which may still be the one before. */
+  const from = value?.seed ?? seed;
   const split = race?.old.returns ?? 0;
   const end = split + (race?.fresh.returns ?? 0);
 
@@ -77,7 +93,7 @@ export function RacePage({ query }: { readonly query: Readonly<Record<string, st
     const stage = element === null ? null : stageOf(element);
     if (race === null || stage === null || painter.current === null || name === null) return;
     const { time } = clock.current;
-    const place = layout(stage.w, stage.h, look, returnAt(race, race.winner, split));
+    const place = layout(stage.w, stage.h, look, extentOf(race));
     const spot = painter.current.draw(stage, place, look, time);
     const now = phaseOf(race, time);
     setPhase(now);
@@ -114,11 +130,27 @@ export function RacePage({ query }: { readonly query: Readonly<Record<string, st
     };
   }, [paint]);
 
+  // Whoever asks for less motion while it runs gets the race as it stands, and the buttons to jump.
+  useEffect(() => {
+    if (still) setPlaying(false);
+  }, [still]);
+  useAddress(query, (next) => {
+    setPlaying(false);
+    begin.current = false;
+    if (seedIn(next) !== seed || Object.keys(next).length === 0) {
+      clock.current = { time: 0, wait: 0 };
+      painter.current?.reset();
+      paint();
+    }
+    setSeed(seedIn(next));
+    setLook(lookIn(next));
+  });
+
   useEffect(() => {
     if (!current || !begin.current) return;
     begin.current = false;
     if (still) {
-      clock.current = { time: end, wait: 0 };
+      Object.assign(clock.current, { time: end, wait: 0 });
       painter.current?.reset();
       paint();
     } else setPlaying(true);
@@ -160,14 +192,20 @@ export function RacePage({ query }: { readonly query: Readonly<Record<string, st
   }, [playing, race, split, end, paint]);
 
   useEffect(() => {
-    note({ ...(seed === RACE_SEED ? {} : { seed: String(seed) }), ...(look === "paths" ? { view: look } : {}) });
+    visit.race = { seed, look, clock: clock.current };
+  });
+  useEffect(() => {
+    note({
+      ...(seed === RACE_SEED ? {} : { seed: String(seed) }),
+      ...(look === "paths" ? { view: look } : {}),
+    });
   }, [note, seed, look]);
 
   if (error !== null) return <Failure error={error} step={null} tries={null} />;
 
   const jump = (time: number) => {
     setPlaying(false);
-    clock.current = { time, wait: 0 };
+    Object.assign(clock.current, { time, wait: 0 });
     painter.current?.reset();
     paint();
   };
@@ -177,14 +215,14 @@ export function RacePage({ query }: { readonly query: Readonly<Record<string, st
       return;
     }
     if (clock.current.time >= end) {
-      clock.current = { time: 0, wait: 0 };
+      Object.assign(clock.current, { time: 0, wait: 0 });
       painter.current?.reset();
     }
     setPlaying(true);
   };
   const other = () => {
     setPlaying(false);
-    clock.current = { time: 0, wait: 0 };
+    Object.assign(clock.current, { time: 0, wait: 0 });
     begin.current = true;
     setSeed(1 + Math.floor(Math.random() * 99_999));
   };
@@ -203,16 +241,17 @@ export function RacePage({ query }: { readonly query: Readonly<Record<string, st
         };
   const busy = race === null || !current;
   return (
-    <div className="race scene" aria-busy={busy}>
+    <div className="race scene">
       <div className="upper">
         <div className="txt">
           <Title>{t("race.title")}</Title>
           <p>{t(look === "paths" ? "race.lines" : "race.dots")}</p>
-          <p className="fine">{t(seed === RACE_SEED ? "picked.race" : "picked.raceNot")}</p>
+          <p className="fine">{t(from === RACE_SEED ? "picked.race" : "picked.not")}</p>
         </div>
       </div>
       <div
-        className="chart plot"
+        className={current ? "chart plot" : "chart plot stale"}
+        aria-busy={busy}
         ref={box}
         role="img"
         aria-label={
@@ -278,11 +317,23 @@ export function RacePage({ query }: { readonly query: Readonly<Record<string, st
         </button>
       </div>
       <div className="end" aria-live="polite">
-        <h2>{busy && slow ? t("state.loading") : words.rich(head, values)}</h2>
-        <p>{busy && slow ? t("state.loadingText") : t(why, values)}</p>
+        <h2>{busy ? (slow ? t("state.loading") : "") : words.rich(head, values)}</h2>
+        <p>{busy ? (slow ? t("state.loadingText") : "") : t(why, values)}</p>
       </div>
     </div>
   );
+}
+
+const seedIn = (query: Readonly<Record<string, string>>) => whole(query["seed"], 1, 99_999, RACE_SEED);
+const lookIn = (query: Readonly<Record<string, string>>): RaceLook =>
+  query["view"] === "paths" ? "paths" : "crowd";
+
+const extents = new WeakMap<RaceResult, readonly [number, number]>();
+/** The ends of the axis of a race. They are looked for once, and used in every frame. */
+function extentOf(race: RaceResult): readonly [number, number] {
+  const ends = extents.get(race) ?? extent(race);
+  extents.set(race, ends);
+  return ends;
 }
 
 function told(phase: Phase, place: number) {
@@ -310,7 +361,7 @@ function writeLead(element: HTMLElement, race: RaceResult, time: number, { t, nu
 }
 
 function writeAxis(stage: Stage, race: RaceResult, look: RaceLook, phase: Phase, { t, num, pct }: Words): void {
-  const place = layout(stage.w, stage.h, look, returnAt(race, race.winner, race.old.returns));
+  const place = layout(stage.w, stage.h, look, extentOf(race));
   const old = t("chart.old", { span: t("span.years", { n: num(3) }) });
   const { small, line, band, left, right } = place;
   if (look === "paths") {

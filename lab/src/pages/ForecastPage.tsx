@@ -3,8 +3,8 @@ import { Chart } from "../charts/Chart.tsx";
 import { drawKept, drawSilence, drawWeeks, isOutside, mainRange, wasRight } from "../charts/forecast.ts";
 import type { Stage } from "../charts/stage.ts";
 import type { Coverage, ForecastData, ForecastPeriod } from "../engine/api.ts";
-import { keptOf, silenceOf, wayOf } from "../lab/cast.ts";
-import { useAsk, usePage, useWords, type Words } from "../lab/context.tsx";
+import { keptOf, restOf, silenceOf, wayOf } from "../lab/cast.ts";
+import { useAddress, useAsk, usePage, useWords, type Words } from "../lab/context.tsx";
 import { whole } from "../lab/route.ts";
 import { Title } from "../parts/Frame.tsx";
 import { Failure, Loading, StateView } from "../parts/States.tsx";
@@ -36,14 +36,20 @@ function kept90(data: ForecastData): readonly Coverage[] {
 function Forecast({ data, query }: { readonly data: ForecastData; readonly query: Readonly<Record<string, string>> }) {
   const words = useWords();
   const { t, num, part, pct } = words;
-  const { note } = usePage();
+  const { note, visit } = usePage();
   const { periods } = data;
   const quiet = periods.findIndex((period, i) => i > 6 && period.opinion === "none");
-  const [now, setNow] = useState(() => whole(query["week"], 1, periods.length, Math.max(0, quiet) + 1) - 1);
+  const weekIn = (from: Readonly<Record<string, string>>, otherwise: number) =>
+    whole(from["week"], 1, periods.length, otherwise) - 1;
+  const [now, setNow] = useState(() => weekIn(query, visit.week ?? Math.max(0, quiet) + 1));
+  useAddress(query, (next) => {
+    setNow(weekIn(next, Math.max(0, quiet) + 1));
+  });
   const period = periods[now] as ForecastPeriod;
   const rows = useMemo(() => kept90(data), [data]);
   const every = data.coverage.filter((one) => one.regime === "all").sort((a, b) => a.promised - b.promised);
-  const total = rows[rows.length - 1];
+  const total = rows.find((row) => row.regime === "all");
+  const shareIn = (regime: Coverage["regime"]) => share(rows.find((row) => row.regime === regime));
   const opinions = periods.filter((one) => one.opinion !== "none");
   const right = opinions.filter((one) => wasRight(one) === true).length;
   const weeksInAll = data.alwaysUp.answered;
@@ -51,7 +57,8 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
   const spoken = data.opinions;
   const kept = total === undefined ? null : keptOf(total);
   const way = wayOf(spoken, weeksInAll);
-  const silent = forced === undefined ? "unclear" : silenceOf(spoken, forced);
+  const rest = forced === undefined ? null : restOf(spoken, forced);
+  const silent = silenceOf(spoken, forced);
   const apart = rows.filter((row) => row.regime !== "all" && !["in", null].includes(keptOf(row)));
 
   const weeks = useCallback(
@@ -61,14 +68,16 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
         which: t("cast.which"),
         legendRange: t("cast.legendRange"),
         legendOpinion: t("cast.legendOpinion"),
+        part: (from, to) => t("cast.shown", { a: num(from), b: num(to) }),
       });
     },
-    [data, now, pct, t],
+    [data, now, pct, num, t],
   );
   const keptChart = useCallback(
     (stage: Stage) => {
       drawKept(stage, rows, {
         part,
+        exact: (share) => part(share, 1),
         promised: t("cast.promised"),
         names: rows.map((row) => t(`cast.${row.regime}`)),
       });
@@ -86,7 +95,7 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
     },
     [data, part, t],
   );
-  const share = (row: Coverage | undefined) => (row === undefined ? "\u2013" : part(row.kept / row.periods));
+  const share = (row: Coverage | undefined) => (row === undefined ? "\u2013" : part(row.kept / row.periods, 1));
   const named = (row: Coverage) =>
     t("cast.apartItem", { name: t(`cast.${row.regime}`).toLocaleLowerCase(words.locale), p: share(row) });
   const outOf = (k: number, n: number) => t("cast.kept", { k: num(k), n: num(n) });
@@ -115,6 +124,7 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
                 onChange={(event) => {
                   const next = Number(event.target.value);
                   setNow(next);
+                  visit.week = next + 1;
                   note({ week: String(next + 1) });
                 }}
               />
@@ -181,7 +191,12 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
             <Chart
               draw={keptChart}
               className="pile"
-              label={t("cast.calLabel", { a: share(rows[0]), b: share(rows[1]), c: share(rows[2]), d: share(rows[3]) })}
+              label={t("cast.calLabel", {
+                a: shareIn("calm"),
+                b: shareIn("usual"),
+                c: shareIn("stormy"),
+                d: shareIn("all"),
+              })}
             />
             <div className="tablebox">
               <table>
@@ -210,14 +225,19 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
           <section>
             <h2>{t(`cast.silence.${silent}`)}</h2>
             <p>
-              {spoken.answered > 0 && t("cast.spoken", { k: num(spoken.right), n: num(spoken.answered) })}{" "}
-              {forced !== undefined &&
-                t("cast.forced", {
-                  k: num(forced.right),
-                  n: num(forced.answered),
-                  u: num(data.alwaysUp.right),
-                  m: num(weeksInAll),
-                })}
+              {spoken.answered > 0 &&
+                t("cast.spoken", {
+                  k: num(spoken.right),
+                  n: num(spoken.answered),
+                })}{" "}
+              {rest !== null &&
+                spoken.answered > 0 &&
+                `${t("cast.rest", { k: num(rest.right), n: num(rest.answered) })} `}
+              {t("cast.forced", {
+                u: num(data.alwaysUp.right),
+                m: num(weeksInAll),
+              })}{" "}
+              {(silent === "more" || silent === "less") && t("cast.notWhy")}
             </p>
             <Chart
               draw={silence}
