@@ -1,0 +1,2 @@
+# A crafted model file can write outside its memory. Fluke never loads a model file, see docs/versions.md.
+CVE-2026-92786
