@@ -11,6 +11,9 @@ import numpy as np
 from fluke.compiled import Floats, kernel
 from fluke.data.bars import Bars
 
+TIE: float = 1e-12
+"""Two means that differ by less than this part of them are equal. Their sums are rounded."""
+
 
 def _whole(name: str, values: tuple[int, ...], least: int) -> None:
     if not values or any(value < least for value in values):
@@ -49,7 +52,7 @@ def _crossing(row: Floats, close: Floats, short: int, long: int) -> None:
         quick += close[t] - (close[t - short] if t >= short else 0.0)
         slow += close[t] - (close[t - long] if t >= long else 0.0)
         if t >= long - 1:
-            row[t] = 1.0 if quick / short > slow / long else -1.0
+            row[t] = 1.0 if quick / short - slow / long > TIE * abs(slow / long) else -1.0
 
 
 @dataclass(frozen=True)
@@ -107,11 +110,14 @@ def _reversal(row: Floats, close: Floats, window: int, width: float) -> None:
         part = close[t - window + 1 : t + 1]
         mean = part.mean()
         reach = width * np.sqrt(((part - mean) ** 2).sum() / (window - 1))
-        if close[t] < mean - reach:
+        away = close[t] - mean
+        if abs(away) <= TIE * mean:
+            away = 0.0
+        if away < -reach:
             position = 1.0
-        elif close[t] > mean + reach:
+        elif away > reach:
             position = -1.0
-        elif position * (close[t] - mean) >= 0:
+        elif position * away >= 0:
             position = 0.0
         row[t] = position
 
@@ -171,7 +177,8 @@ class CoinFlips:
         for row, coin in zip(rows, range(first, last), strict=True):
             random = np.random.default_rng([self.seed, coin])
             throws = random.random(-(-len(bars) // self.hold)) < 0.5
-            row[:] = np.repeat(np.where(throws, 1.0, -1.0), self.hold)[: len(bars)]
+            hold = min(self.hold, len(bars))
+            row[:] = np.repeat(np.where(throws, 1.0, -1.0), hold)[: len(bars)]
         return rows
 
 
