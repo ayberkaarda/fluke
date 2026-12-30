@@ -255,9 +255,19 @@ def test_other_futures_have_the_class_of_the_bars() -> None:
 def test_cuts_before_and_after_the_largest_moves() -> None:
     close = [100.0] * 1000
     close[400:] = [200.0] * 600
-    places = _places(from_closes(*close).bars, 20)
+    places = _places(from_closes(*close).bars, 20, 0)
     assert {1, 2, 400, 401} <= set(places)
     assert len(places) == 20
+
+
+def test_places_do_not_fall_into_step_with_a_rule() -> None:
+    """Many rules do something every so many bars, and leak only there."""
+    for bars in (1500, 2100, 2520):
+        known = np.array(_places(from_closes(*[100.0] * bars).bars, 100, 0))
+        for period in range(5, 80):
+            # A leak at 4 bars of each period, wherever it starts.
+            found = [np.any((known + start) % period < 4) for start in range(period)]
+            assert np.mean(found) > 0.9, (bars, period)
 
 
 def test_moves_at_the_limit_can_be_invented_again() -> None:

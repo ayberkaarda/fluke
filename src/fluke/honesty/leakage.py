@@ -172,7 +172,7 @@ def look_for_leaks(
     if len(bars) < 3 or cuts < 1:
         raise ValueError("The detector needs at least 3 bars and 1 cut")
     runs = _Runs(fresh or _copies(strategy), count, bars)
-    places = _places(bars, cuts)
+    places = _places(bars, cuts, seed)
     leaks: list[Leak] = []
     changes = unrepeatable = 0
     with redirect_stdout(io.StringIO()):
@@ -256,18 +256,21 @@ def _copies(strategy: Strategy) -> Callable[[], Strategy]:
     return lambda: copy.deepcopy(kept)
 
 
-def _places(bars: Bars, cuts: int) -> list[int]:
+def _places(bars: Bars, cuts: int, seed: int) -> list[int]:
     """Where to cut, as the number of bars that stay known, in rising order.
 
-    The first two places are always among them. Half of the others are spread evenly. The rest lie
-    directly before and after the largest moves and volumes: some rules look ahead before something
-    rare, and others look one bar further once it has happened.
+    The first two places are always among them. For half of the others the series is cut into equal
+    sections, and one place is drawn in each. Equal steps would be worse: they can fall between the
+    leaks of a rule that does something every 50 bars, every time. The rest lie directly before and
+    after the largest moves and volumes: some rules look ahead before something rare, and others
+    look one bar further once it has happened.
     """
     n = len(bars)
-    even = np.linspace(1, n - 1, max(1, cuts - cuts // 2)).astype(np.int64)
+    edges = np.linspace(1, n, max(1, cuts - cuts // 2) + 1)
+    drawn = np.random.default_rng([seed, n]).uniform(edges[:-1], edges[1:]).astype(np.int64)
     returns, volume = bars.returns(), np.nan_to_num(bars.volume[1:], nan=-1.0)
     orders = (np.argsort(returns), np.argsort(-returns), np.argsort(-volume))
-    places = {1, 2, *even.tolist()}
+    places = {1, 2, *np.minimum(drawn, n - 1).tolist()}
     # Take turns between the largest falls, rises and volumes until there are enough.
     for index in np.column_stack(orders).ravel().tolist():
         for known in (index + 1, index + 2):  # The move of return i happens in bar i + 1.
