@@ -12,10 +12,11 @@ import fluke.engine
 from fluke.compiled import Floats
 from fluke.data.bars import MAX_MOVE, MAX_PRICE, MIN_PRICE, Bars, Market
 from fluke.data.synthetic import Weather, World, market
-from fluke.engine import Audit, CostModel, Metrics, StrategyError, backtest
+from fluke.engine import Audit, CostModel, Metrics, StrategyError
 from fluke.engine.run import UnauditedSignals
+from fluke.strategies import Momentum
 from tests.plain_engine import plain_backtest
-from tests.worlds import COSTS, FREE, Momentum, from_closes
+from tests.worlds import COSTS, FREE, backtest, from_closes
 
 steps = st.one_of(st.floats(-0.6, 1.5), st.sampled_from([-0.99, 0.0, 1e-9, 900.0]))
 positions = st.one_of(st.sampled_from([-1.0, 0.0, 1.0]), st.floats(-1, 1))

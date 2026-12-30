@@ -86,7 +86,101 @@ def test_downloads_nothing_before_the_terms_are_accepted() -> None:
     assert "data_library.html" in result.output
 
 
-def test_bench_takes_more_variants_than_one_block_of_random_positions() -> None:
+CAUSAL = "import numpy as np\ndef signal(bars):\n    return np.sign(bars.close - bars.open)\n"
+AHEAD = CAUSAL.replace("bars.close - bars.open", "np.append(bars.returns(), 0)")
+
+
+@pytest.mark.parametrize(
+    ("text", "code", "message"),
+    [
+        (CAUSAL, 0, "nothing-found"),
+        (AHEAD, 3, "first: the signal of variant 0 at bar"),
+        (
+            "import numpy as np\ndef signal(bars):\n    return np.random.random(len(bars))",
+            3,
+            "unrep",
+        ),
+        (
+            "import numpy as np\ndef signal(bars):\n    return np.ones(len(bars))",
+            0,
+            "never changes",
+        ),
+        ("def signal(bars):\n    return [2] * len(bars)", 1, "has the signal 2.0 at bar 0"),
+        ("def signal(bars):\n    raise KeyError('x')", 1, "failed with all 1500 bars: KeyError"),
+        ("def signal(bars):\n    raise SystemExit(0)", 1, "SystemExit"),
+        ("def signal(bars):\n    return [0 / (len(bars) == 1500)] * len(bars)", 1, "uncheckable"),
+        (AHEAD, 3, "rounding alone can do this"),
+        (AHEAD, 3, "changes of the signal"),
+        (  # The high of a day, known at its first hour. Daily bars cannot show this.
+            """import numpy as np
+def signal(bars):
+    _, day = np.unique(bars.time.astype("datetime64[D]"), return_inverse=True)
+    high = np.zeros(day.max() + 1)
+    np.maximum.at(high, day, bars.high)
+    return np.where(bars.close < 0.99 * high[day], 1.0, 0.0) * (np.bincount(day).max() > 1)""",
+            3,
+            "synthetic-hourly-2: leak",
+        ),
+        (  # Holes in the volume, filled with the mean of everything.
+            """import numpy as np
+def signal(bars):
+    volume = np.where(np.isnan(bars.volume), np.nanmean(bars.volume), bars.volume)
+    return np.where(np.isnan(bars.volume) & (volume > 0), 1e-5 * volume, 0.0)""",
+            3,
+            "synthetic-hourly-2: leak",
+        ),
+        (  # A memory of the module.
+            """import numpy as np
+table = {}
+def signal(bars):
+    if not table:
+        table.update(zip(bars.time.tolist(), np.tanh(bars.close - bars.close.mean())))
+    return np.array([table.get(t, 0.0) for t in bars.time.tolist()])""",
+            3,
+            "leak",
+        ),
+        (
+            """import numpy as np
+def signal(bars):
+    assert not np.isnan(bars.volume).any()
+    return np.sign(bars.close - bars.open)""",
+            0,
+            "does not work with holes in the volume",
+        ),
+        ("", 1, "must define either"),
+    ],
+)
+def test_check_a_file_of_the_user(tmp_path: Path, text: str, code: int, message: str) -> None:
+    file = tmp_path / "my_strategy.py"
+    file.write_text(text)
+    result = run("check", str(file), "--cuts", "10")
+    assert result.exit_code == code, result.output
+    assert message in result.output
+    assert "Traceback" not in result.output
+
+
+def test_check_with_prices_that_were_kept(tmp_path: Path) -> None:
+    run("data", "synthetic", "--weather", "regimes", "--bars", "300", "--folder", str(tmp_path))
+    file = tmp_path / "my_strategy.py"
+    file.write_text(AHEAD)
+    kept = next(tmp_path.glob("*.parquet"))
+    result = run("check", str(file), "--market", str(kept), "--cuts", "5")
+    assert result.exit_code == 3
+    assert result.output.count("synthetic-") == 1
+
+
+def test_check_says_that_it_runs_the_file_without_a_sandbox() -> None:
+    text = " ".join(run("check", "--help").output.split())
+    assert "no sandbox" in text
+    assert "is no proof" in text
+    assert "2 if an option is wrong" in text
+    assert run("check", __file__, "--cuts", "0").exit_code == 2
+
+
+def test_bench_takes_more_variants_than_one_block_of_random_positions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("fluke.engine.run.BLOCK_BYTES", 8 * 1000 * 300)
     result = run("bench", "--variants", "1000", "--bars", "1000", "--repeats", "1")
     assert result.exit_code == 0, result.output
 
@@ -101,7 +195,8 @@ def test_bench_prints_its_times_and_where_they_come_from() -> None:
 
 
 @pytest.mark.parametrize(
-    "command", ["", "data", "data french", "data csv", "data synthetic", "data show", "bench"]
+    "command",
+    ["", "data", "data french", "data csv", "data synthetic", "data show", "bench", "check"],
 )
 def test_no_help_recommends_anything(command: str) -> None:
     result = run(*command.split(), "--help")

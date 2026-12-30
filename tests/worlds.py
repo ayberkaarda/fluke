@@ -1,12 +1,17 @@
-"""Small markets and strategies for the tests."""
+"""Small markets for the tests, and the engine with one ledger for all of them."""
 
-from dataclasses import dataclass
+import atexit
+import shutil
+import tempfile
+from functools import cache
+from pathlib import Path
 
 import numpy as np
 
-from fluke.compiled import Floats
 from fluke.data.bars import Bars, Market, Origin
-from fluke.engine import CostModel
+from fluke.engine import CostModel, Results, Strategy
+from fluke.engine import backtest as real_backtest
+from fluke.honesty.ledger import Ledger
 
 COSTS = CostModel(fee=0.001, spread=0.0004, slippage=0.2)
 FREE = CostModel.none()
@@ -19,19 +24,15 @@ def from_closes(*close: float, bars_per_year: float = 252.0) -> Market:
     )
 
 
-@dataclass(frozen=True)
-class Momentum:
-    """Long after a rise over some bars, otherwise short. It only sees the past."""
+@cache
+def _ledger() -> Ledger:
+    folder = Path(tempfile.mkdtemp(prefix="fluke-tests-"))
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    return Ledger.new(folder / "tests.ledger")
 
-    lookbacks: tuple[int, ...]
-    name: str = "momentum"
 
-    @property
-    def variants(self) -> int:
-        return len(self.lookbacks)
-
-    def signals(self, bars: Bars, first: int, last: int) -> Floats:
-        rows = np.zeros((last - first, len(bars)))
-        for row, back in zip(rows, self.lookbacks[first:last], strict=True):
-            row[back:] = np.where(bars.close[back:] >= bars.close[:-back], 1.0, -1.0)
-        return rows
+def backtest(
+    market: Market, strategy: Strategy, costs: CostModel, *, threads: int | None = None
+) -> Results:
+    """For tests that are not about the ledger."""
+    return real_backtest(market, strategy, costs, _ledger(), threads=threads)

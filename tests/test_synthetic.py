@@ -18,9 +18,9 @@ from fluke.data.synthetic import (
     World,
     market,
 )
-from fluke.engine import backtest
 from fluke.engine.run import UnauditedSignals
-from tests.worlds import FREE, Momentum, from_closes
+from fluke.strategies import Momentum
+from tests.worlds import FREE, backtest, from_closes
 
 LONG = 400_000
 YEARS = LONG / 252

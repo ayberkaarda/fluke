@@ -1,5 +1,6 @@
 """Prices of one instrument, and what is known about them."""
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -55,6 +56,9 @@ class Bars:
             )
             if array.ndim != 1 or len(array) != len(self.time):
                 raise DataError(f"The column {name} does not have one value for each bar")
+            if name != "time":
+                # One form for each value, so that the same bars always have the same checksum.
+                array = np.where(np.isnan(array), np.nan, array + 0.0)
             object.__setattr__(self, name, _frozen(array))
         if not 2 <= len(self) <= MAX_BARS:
             raise DataError(f"There are {len(self)} bars, allowed are 2 to {MAX_BARS}")
@@ -78,6 +82,13 @@ class Bars:
         """Bars of a source that gives nothing but one price for each time."""
         unknown = np.full(len(close), np.nan)
         return cls(time, unknown, unknown, unknown, close, unknown)
+
+    def fingerprint(self) -> str:
+        """A checksum of all values. Other bars have another one."""
+        digest = hashlib.sha256(self.time.tobytes())
+        for name in COLUMNS:
+            digest.update(getattr(self, name).tobytes())
+        return digest.hexdigest()
 
     def returns(self) -> Floats:
         """The relative change from each close to the next, one value less than there are bars."""

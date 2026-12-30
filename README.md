@@ -10,10 +10,11 @@ This is a tool for learning statistics. It gives no investment advice.
 uv run fluke data synthetic --weather clusters --signal momentum --sharpe 1.5
 uv run fluke data csv prices.csv
 uv run fluke data french
+uv run fluke check my_strategy.py
 uv run fluke bench
 ```
 
-Synthetic markets with a known answer, prices of your own from a CSV file, daily returns of US industries for local use, and a tested engine with costs. [Markets](docs/methods/markets.md) and [engine](docs/methods/engine.md) say what they do and where they are weak. [Results](docs/results.md) has the measured speed.
+Synthetic markets with a known answer, prices of your own from a CSV file, daily returns of US industries for local use, a tested engine with costs, a ledger that counts every variant before its result is known, and a detector for signals that use the future. `check` runs your file with all your rights, without a sandbox. [Markets](docs/methods/markets.md), [engine](docs/methods/engine.md), [ledger](docs/methods/ledger.md) and [detector](docs/methods/leakage.md) say what they do and where they are weak. [Results](docs/results.md) has the measured speed.
 
 ## Development
 

@@ -12,14 +12,14 @@ with *r*(*t* + 1) = close(*t* + 1) / close(*t*) − 1 and *p*(−1) = 0. The sig
 
 There is no option for the shift ([ADR 0001](../adr/0001-position-on-the-next-bar.md)). A strategy gets the bars in memory that cannot be made writable, and it does not get the true answer of a synthetic market.
 
-**The engine guards the shift, and nothing else.** A strategy sees the whole series. If it computes the signal of a bar from the next close, the engine pays out the gain and notices nothing. Every result therefore has a field `audit`:
+**The engine guards the shift and the [trial ledger](ledger.md), and nothing else.** A strategy sees the whole series. If it computes the signal of a bar from the next close, the engine pays out the gain and notices nothing. Every result therefore has a field `audit`:
 
 | `audit` | Meaning |
 |---|---|
 | `unchecked` | nobody has looked for look-ahead |
 | `uncheckable` | the signals came as an array without their rule (`UnauditedSignals`, for tests and known answers), so nobody can look |
 
-No verdict may be built on such a result without saying so.
+The [look-ahead detector](leakage.md) is a separate step, and its answer is not written into the result yet. No verdict may be built on such a result without saying so.
 
 Signals that are not numbers from −1 to 1 are an error that names the variant and the bar.
 

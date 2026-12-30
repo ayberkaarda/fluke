@@ -55,7 +55,7 @@ ignore = ["PLR0911", "PLR0913", "PLR0917", "PLR2004", "TC001", "TC002", "TC003"]
 [tool.mypy]
 strict = true
 python_version = "3.13"
-files = ["src", "tests"]
+files = ["src", "tests", "studies"]
 warn_unreachable = true
 
 [[tool.mypy.overrides]]

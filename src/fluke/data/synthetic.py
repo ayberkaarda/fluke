@@ -31,6 +31,8 @@ MAX_CLUSTERED: Final = 0.02
 """The largest volatility with clusters, whose storms have no upper limit."""
 FIRST_PRICE: Final = 100.0
 MAX_YEARS: Final = 5_000
+HOURS: Final = 7
+"""Bars on each day of the hourly market."""
 
 
 class Weather(StrEnum):
@@ -149,6 +151,34 @@ def market(world: World) -> Market:
         bars_per_year=world.bars_per_year,
         origin=Origin(source="synthetic", synthetic=True),
         truth=truth,
+    )
+
+
+def hourly_with_holes(bars: int, seed: int, *, holes: bool = True) -> Market:
+    """Seven bars on each workday, some hours missing, and without volume here and there.
+
+    It is for the search for leaks. A rule that joins days to their hours or fills holes with later
+    values does nothing wrong in a market that has neither.
+    """
+    random = np.random.default_rng([seed, 7])
+    count = bars + bars // 25 + 7
+    world = World(
+        weather=Weather.REGIMES, bars=count, seed=seed, volatility=0.004, bars_per_year=1764
+    )
+    made = market(world)
+    kept = np.sort(random.choice(count, bars, replace=False))
+    days = np.busday_offset(np.datetime64("2000-01-03"), np.arange(count) // HOURS)
+    time = days.astype("datetime64[us]") + (14 + np.arange(count) % HOURS) * np.timedelta64(1, "h")
+    volume = made.bars.volume[kept]
+    if holes:
+        volume[random.random(bars) < 0.04] = np.nan
+    old = made.bars
+    shape = Bars(time[kept], old.open[kept], old.high[kept], old.low[kept], old.close[kept], volume)
+    return Market(
+        name=f"synthetic-hourly-{seed}" + ("" if holes else "-without-holes"),
+        bars=shape,
+        bars_per_year=world.bars_per_year,
+        origin=made.origin,
     )
 
 
