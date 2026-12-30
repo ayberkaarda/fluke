@@ -193,3 +193,28 @@ test("everything goes on without a network once the page is loaded", async ({ pa
   await expect(page.locator(".holder")).toContainText("900 days are ready", LONG);
   expect(errors).toEqual([]);
 });
+
+test("the verdicts stay the same when the visitor plays elsewhere first", async ({ page }) => {
+  // Races in the markets of the lessons, of the builder and of the first round of the game.
+  for (const seed of [21, 2018, 7001, 1014]) {
+    await page.goto(`./#race?seed=${String(seed)}`);
+    await page.getByRole("button", { name: "New data", exact: true }).click(LONG);
+    await expect(page.locator(".end h2")).toContainText("place", LONG);
+  }
+  await page.getByRole("link", { name: "Skill or luck?" }).click();
+  await page.getByRole("button", { name: /^Skill/ }).click(LONG);
+  await expect(page.locator(".deciders dt")).toHaveCount(3, LONG);
+  await expect(page.locator(".shows")).toContainText("onsistent with luck");
+  await page.getByRole("link", { name: "Build your own" }).click();
+  await page.getByRole("button", { name: "Try 20 more at random" }).click(LONG);
+  await page.locator(".beside .main").click();
+  await steps(page).nth(4).click();
+  await expect(steps(page).nth(4)).toContainText(/luck|disagree/, LONG);
+  // The address changes inside of the page, so the engine remembers all of this.
+  await page.evaluate(() => (location.hash = "#rule?case=skill&step=5"));
+  await expect(heading(page)).toHaveText("Not explained by luck alone.", LONG);
+  await expect(page.getByText("These new data had been opened before.")).toHaveCount(0);
+  await page.evaluate(() => (location.hash = "#rule?step=5"));
+  await expect(heading(page)).toHaveText("Consistent with luck.", LONG);
+  await expect(page.locator(".deciders dd").last()).toContainText("0.519");
+});
