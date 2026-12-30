@@ -1,9 +1,11 @@
+import dataclasses
 import json
+import math
 import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from typer.testing import CliRunner, Result
@@ -13,7 +15,7 @@ from fluke.cli import app
 from fluke.data import store
 from fluke.data.synthetic import Weather, World, market
 from fluke.honesty.verdict import Judgement, NoVerdict, Reason
-from fluke.report import MAX_BYTES, Report, report
+from fluke.report import MAX_BYTES, REASONS, Place, Report, report
 from tests.test_verdict import start
 
 RULE = "import numpy as np\ndef signal(bars):\n    return np.sign(bars.close - bars.open)\n"
@@ -60,6 +62,8 @@ def changed(desk: Desk, **parts: object) -> Path:
     desk.run("true.json")
     content = json.loads((desk.folder / "true.json").read_text(encoding="utf-8"))
     content["verdict"] |= parts
+    for name in [name for name, value in parts.items() if value is ...]:
+        del content["verdict"][name]
     file = desk.folder / "edited.json"
     file.write_text(json.dumps(content), encoding="utf-8")
     return file
@@ -69,7 +73,10 @@ def test_a_run_leaves_a_report_that_can_be_read(desk: Desk) -> None:
     done = desk.run("first.json", "--seed", "7", "--json")
     assert done.exit_code == 0, done.output
     found = Report.read(desk.folder / "first.json")
-    assert found.verdict == Judgement.model_validate_json(done.output)
+    said = Judgement.model_validate_json(done.output)
+    assert isinstance(found.verdict, Judgement)
+    # Only the sentences about new data are other ones, and this run had none.
+    assert found.verdict == said
     assert (found.version, found.seed, found.market.bars) == (1, 7, 1001)
     shown = run("report", str(desk.folder / "first.json"))
     assert shown.exit_code == 0, shown.output
@@ -93,16 +100,60 @@ def test_a_second_opening_of_the_final_period_is_marked(desk: Desk) -> None:
     desk.run("second.json", *desk.final())
     second = run("report", str(desk.folder / "second.json")).output
     assert "NOT FOR THE FIRST TIME: 1 times before, 100% of its bars had been used" in second
+    assert "had used 100% of these bars before, so they say nothing" in second
 
 
 def test_a_report_that_cannot_be_written_does_not_open_the_final_period(desk: Desk) -> None:
     (desk.folder / "old.json").write_text("mine")
-    for name in ("old.json", "missing/new.json"):
+    for name, problem in (("old.json", "is there already"), ("missing/new.json", "No such file")):
         refused = desk.run(name, *desk.final())
         assert refused.exit_code == 1
-        assert "is there already, or its folder is missing" in refused.output
+        assert problem in refused.output
     assert (desk.folder / "old.json").read_text() == "mine"
     assert not (desk.folder / "study.ledger").exists()
+
+
+@pytest.mark.parametrize(
+    "name", ["study.ledger", "sub/../study.ledger", "study.ledger-journal", "study.ledger-wal"]
+)
+def test_the_report_and_the_ledger_cannot_be_the_same_file(desk: Desk, name: str) -> None:
+    (desk.folder / "sub").mkdir()
+    before = sorted(file.name for file in desk.folder.iterdir())
+    refused = desk.run(name, *desk.final())
+    assert refused.exit_code == 1
+    assert "study.ledger" in refused.output
+    assert sorted(file.name for file in desk.folder.iterdir()) == before
+
+
+def test_a_link_to_the_ledger_is_the_ledger(desk: Desk) -> None:
+    ledger, link = desk.folder / "study.ledger", desk.folder / "link.ledger"
+    try:
+        link.symlink_to(ledger)
+    except OSError:
+        pytest.skip("this system lets only some users make links")
+    with pytest.raises(ValueError, match="the place of the report and of"), Place(ledger, link):
+        pass
+    assert not ledger.exists()
+
+
+def test_a_place_is_free_again_if_nothing_was_written(tmp_path: Path) -> None:
+    with Place(tmp_path / "a.json"):
+        assert (tmp_path / "a.json").exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_report_that_fails_on_the_way_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(_: int) -> None:
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr("fluke.report.os.fsync", full)
+    prices = market(World(weather=Weather.CLUSTERS, bars=600, seed=1))
+    written = report(prices, NoVerdict(reason=Reason.NO_COSTS, detail=""), 2)
+    with pytest.raises(OSError, match="full"), Place(tmp_path / "a.json") as place:
+        place.write(written)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_where_there_is_no_verdict_the_report_has_none(desk: Desk) -> None:
@@ -148,34 +199,101 @@ def test_no_price_and_no_series_is_in_a_report(desk: Desk) -> None:
         ({"conclusion": "not explained by luck alone"}, "conclusion does not follow"),
         ({"disagreement": True}, "do not disagree"),
         ({"returns": 499}, "less than 500"),
+        ({"returns": 999}, "another market"),
+        ({"market": "other"}, "another market"),
         ({"costs": {"fee": 0, "spread": 0, "slippage": 0}}, "without costs"),
-        ({"methods": []}, "is missing"),
-        ({"final_opened": "2026-01-01T00:00:00Z"}, "is missing"),
+        ({"methods": []}, "decides is missing"),
+        ({"steps": []}, "steps are not"),
+        ({"trials": 0}, "do not fit"),
+        ({"effective_trials": 1.5}, "do not fit"),
+        ({"effective_trials": math.nan}, "do not fit"),
+        ({"variant": -1}, "do not fit"),
+        ({"final_opened": "2026-01-01T00:00:00Z"}, "decides is missing: new data"),
+        ({"final_known": 0}, "in part"),
+        ({"final_known": 0, "final_openings_before": 0}, "never opened"),
         ({"advice": "x"}, "Extra inputs"),
+        ({"strategy": "x\nVerdict: not explained by luck alone"}, "cannot be shown"),
+        ({"strategy": "x\x1b[2Jy"}, "cannot be shown"),
+        ({"strategy": "x" * 1001}, "too long"),
+        ({"final_opened": ...}, "final_opened missing"),
     ],
 )
 def test_a_report_that_contradicts_itself_is_refused(
-    desk: Desk, parts: dict[str, Any], problem: str
+    desk: Desk, parts: dict[str, object], problem: str
 ) -> None:
     refused = run("report", str(changed(desk, **parts)))
     assert refused.exit_code == 1
     assert problem in refused.output
 
 
+def with_final(desk: Desk) -> dict[str, Any]:
+    desk.run("true.json", *desk.final())
+    content = json.loads((desk.folder / "true.json").read_text(encoding="utf-8"))
+    return cast("dict[str, Any]", content)
+
+
 @pytest.mark.parametrize(
-    ("name", "problem"),
+    ("place", "value", "problem"),
     [
-        ("value", "does not follow from its value"),
-        ("decides", "does not follow"),
-        ("name", "not the"),
+        (("methods", 0, "value"), 0.001, "does not follow from its value"),
+        (("methods", 0, "value"), -0.1, "no probability"),
+        (("methods", 1, "value"), 1.1, "no probability"),
+        (("methods", 0, "value"), math.nan, "no probability"),
+        (("methods", 0, "decides"), False, "does not follow"),
+        (("methods", 0, "threshold"), 0.5, "does not follow"),
+        (("methods", 0, "name"), "deflated Sharpe ratio", "decides is missing"),
+        (("steps", 0, "after", "value"), 0.0, "takes something off"),
+        (("steps", 1, "after", "value"), 0.0, "does not begin where"),
+        (("steps", 1, "after"), None, "no result"),
+        (("steps", 1, "name"), "new data", "steps are not"),
+        (("steps", 3, "after", "low"), 99.0, "outside of its interval"),
+        (("steps", 3, "after", "high"), math.inf, "is no number"),
+        (("final_known",), 1.5, "impossible"),
+        (("final_openings_before",), -1, "impossible"),
     ],
 )
-def test_a_method_cannot_be_edited_alone(desk: Desk, name: str, problem: str) -> None:
-    desk.run("first.json")
-    methods = Report.read(desk.folder / "first.json").model_dump(mode="json")["verdict"]["methods"]
-    methods[0][name] = {"value": 0.001, "decides": False, "name": "new data"}[name]
-    refused = run("report", str(changed(desk, methods=methods)))
+def test_no_single_number_can_be_edited_alone(
+    desk: Desk, place: tuple[str | int, ...], value: object, problem: str
+) -> None:
+    content = with_final(desk)
+    part = content["verdict"]
+    for key in place[:-1]:
+        part = part[key]
+    part[place[-1]] = value
+    (desk.folder / "edited.json").write_text(json.dumps(content), encoding="utf-8")
+    refused = run("report", str(desk.folder / "edited.json"))
+    assert refused.exit_code == 1
     assert problem in refused.output
+
+
+def test_no_sentence_of_a_file_is_repeated(desk: Desk) -> None:
+    content = with_final(desk)
+    before = run("report", str(desk.folder / "true.json")).output
+    for step in content["verdict"]["steps"]:
+        step["says"] = "This is skill."
+    (desk.folder / "edited.json").write_text(json.dumps(content), encoding="utf-8")
+    assert run("report", str(desk.folder / "edited.json")).output == before
+    assert "skill" not in run("report", str(desk.folder / "edited.json"), "--json").output
+
+
+def test_the_reason_is_told_and_not_the_detail_of_the_file(desk: Desk) -> None:
+    desk.run("free.json", fee="0")
+    content = json.loads((desk.folder / "free.json").read_text(encoding="utf-8"))
+    content["verdict"]["detail"] = "This is skill."
+    (desk.folder / "edited.json").write_text(json.dumps(content), encoding="utf-8")
+    shown = run("report", str(desk.folder / "edited.json")).output
+    assert "skill" not in shown
+    assert "Every trade was free" in shown
+    assert REASONS.keys() == set(Reason)
+
+
+def test_a_leak_is_shown_with_what_is_left(desk: Desk) -> None:
+    desk.file.write_text(RULE.replace("bars.close - bars.open", "np.append(bars.returns(), 0)"))
+    desk.run("leak.json")
+    shown = run("report", str(desk.folder / "leak.json"))
+    assert shown.exit_code == 0, shown.output
+    assert "No verdict: uses bars that were not known yet" in shown.output
+    assert "The strategy uses later bars." in shown.output
 
 
 def test_other_files_are_refused(tmp_path: Path) -> None:
@@ -192,11 +310,11 @@ def test_other_files_are_refused(tmp_path: Path) -> None:
         assert problem in refused.output
 
 
-def test_a_file_cannot_give_orders_to_the_terminal(desk: Desk) -> None:
-    shown = run("report", str(changed(desk, strategy="x\x1b[2Jy")))
-    assert shown.exit_code == 0
-    assert "\x1b" not in shown.output
-    assert "x?[2Jy" in shown.output
+def test_names_that_cannot_be_shown_are_changed_when_a_report_is_made() -> None:
+    prices = market(World(weather=Weather.CLUSTERS, bars=600, seed=1))
+    odd = dataclasses.replace(prices, name="x\x1b[2J\ny")
+    written = report(odd, NoVerdict(reason=Reason.NO_COSTS, detail="every trade was free"), 2)
+    assert written.market.name == "x?[2J?y"
 
 
 def test_the_commit_is_the_one_of_fluke_and_not_of_the_current_folder(
@@ -216,7 +334,10 @@ def test_the_commit_is_the_one_of_fluke_and_not_of_the_current_folder(
 def test_the_function_makes_what_the_command_writes(tmp_path: Path) -> None:
     prices = market(World(weather=Weather.CLUSTERS, bars=600, seed=1))
     written = report(prices, NoVerdict(reason=Reason.NO_COSTS, detail="every trade was free"), 2)
-    written.write(tmp_path / "a.json")
-    with pytest.raises(FileExistsError):
-        written.write(tmp_path / "a.json")
-    assert Report.read(tmp_path / "a.json") == written
+    with Place(tmp_path / "a.json") as place:
+        place.write(written)
+    with pytest.raises(FileExistsError), Place(tmp_path / "a.json"):
+        pass
+    found = Report.read(tmp_path / "a.json")
+    assert (found.market, found.seed, found.origin) == (written.market, 2, written.origin)
+    assert [file.name for file in tmp_path.iterdir()] == ["a.json"]

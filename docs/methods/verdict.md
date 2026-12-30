@@ -17,8 +17,8 @@ verdict = audit(market, strategy, costs, ledger, final=market_with_later_bars)
 - Where there is no verdict, the report has none either. It says why.
 - It has no price, no return and no list of numbers. If a strategy fails, its own message is left out, because it could contain some.
 - It says when the final period was opened, how many were opened before, and how many of the bars were known already.
-- `run` refuses a file that is there already, before it opens the final period. An unwelcome report cannot be replaced by accident.
-- `fluke report` refuses a file whose conclusion does not follow from its own methods. That finds mistakes. The file is not signed, so it proves nothing about where the numbers come from; repeating the run does.
+- `run` takes the place of the file before it opens the final period, and fills it in one step at the end. It refuses a file that is there already and one that is also the ledger, so an unwelcome report cannot be replaced by accident.
+- `fluke report` refuses a file whose parts do not fit together: probabilities outside of 0 to 1, a conclusion that does not follow from the methods, or steps that do not follow from each other. It makes the sentences anew from the numbers and does not repeat the ones in the file. That finds mistakes. The file is not signed, so it proves nothing about where the numbers come from; repeating the run does.
 
 `report` does not run the strategy again. A second run would open the final period a second time.
 

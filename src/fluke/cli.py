@@ -2,6 +2,7 @@
 
 import os
 from collections import Counter
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Final
@@ -19,7 +20,7 @@ from fluke.engine import CostModel
 from fluke.honesty.leakage import CUTS, LeakReport, Outcome, look_for_leaks
 from fluke.honesty.ledger import Ledger
 from fluke.honesty.verdict import Estimate, NoVerdict, Verdict, audit
-from fluke.report import Report
+from fluke.report import Place, Report
 from fluke.report import report as describe
 from fluke.strategies.user import load_strategy
 
@@ -300,34 +301,32 @@ def run(
     only if a verdict is possible, and they are new only once. This is not investment advice.
     """
     try:
-        if kept is not None and (kept.exists() or not kept.parent.is_dir()):
-            # Known before the final period is opened, which happens only once.
-            raise ValueError(f"{kept} is there already, or its folder is missing")
-        costs = CostModel(fee=fee, spread=spread, slippage=slippage)
-        prices = store.load(market)
-        later = None if final is None else store.load(final)
-        study = _opened(ledger)
-        verdict = audit(
-            prices,
-            load_strategy(file),
-            costs,
-            study,
-            final=later,
-            seed=seed,
-            fresh=lambda: load_strategy(file),
-        )
+        # Its place is taken before the final period is opened, which happens only once.
+        with nullcontext() if kept is None else Place(kept, ledger) as place:
+            costs = CostModel(fee=fee, spread=spread, slippage=slippage)
+            prices = store.load(market)
+            later = None if final is None else store.load(final)
+            study = _opened(ledger)
+            verdict = audit(
+                prices,
+                load_strategy(file),
+                costs,
+                study,
+                final=later,
+                seed=seed,
+                fresh=lambda: load_strategy(file),
+            )
+            typer.echo(verdict.model_dump_json(indent=2) if json else _told(verdict))
+            if place is not None:
+                place.write(describe(prices, verdict, seed))
     except ValidationError as error:
         problem = error.errors()[0]
         name = ".".join(map(str, problem["loc"]))
         raise _fail(ValueError(f"{name}: {problem['msg']}")) from error
-    except ValueError as error:
+    except FileExistsError as error:
+        raise _fail(ValueError(f"{error.filename} is there already")) from error
+    except (ValueError, OSError) as error:
         raise _fail(error) from error
-    typer.echo(verdict.model_dump_json(indent=2) if json else _told(verdict))
-    if kept is not None:
-        try:
-            describe(prices, verdict, seed).write(kept)
-        except OSError as error:
-            raise _fail(error) from error
 
 
 @app.command("report")
@@ -337,16 +336,15 @@ def report(
 ) -> None:
     """Show a report that `fluke run --report` wrote, with all that is needed to repeat it.
 
-    A file whose verdict does not follow from its own numbers is refused. That finds mistakes. It
-    is no proof of where the numbers come from. This is not investment advice.
+    The sentences are made anew from the numbers. A file whose numbers do not fit together is
+    refused. That finds mistakes. It is no proof of where the numbers come from. This is not
+    investment advice.
     """
     try:
         found = Report.read(file)
     except (ValueError, OSError) as error:
         raise _fail(error) from error
-    text = found.model_dump_json(indent=2) if json else _described(found)
-    # The file may be from anybody, and a terminal obeys some characters.
-    typer.echo("".join(c if c.isprintable() or c == "\n" else "?" for c in text))
+    typer.echo(found.model_dump_json(indent=2) if json else _described(found))
 
 
 def _described(found: Report) -> str:
