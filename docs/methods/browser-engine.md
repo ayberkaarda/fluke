@@ -71,7 +71,7 @@ This works because both languages compute with the same 64-bit numbers and the s
 - skewness, kurtosis and the length of the blocks (powers; Python also takes the covariances from a Fourier transform and the browser from their definition);
 - the closes of a world, because one normal number in some thousands comes from the tail and needs a logarithm. The volumes are exponentials.
 
-On the development computer, 16,860 values are the same to the last bit as they have to be. Of 20,111 others, 19,535 are the same in Chromium and 19,531 in Firefox, and the largest difference is 3e-14.
+On the development computer, 17,047 values are the same to the last bit as they have to be. Of 20,225 others, 19,643 are the same in Chromium and 19,642 in Firefox, and the largest difference is 1.1e-13.
 
 A decision could turn out differently if a number lay within such a distance of its threshold. The golden cases have none, and nothing else excludes it.
 
