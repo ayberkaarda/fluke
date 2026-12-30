@@ -115,6 +115,43 @@ def trend_removed(bars: Bars) -> Floats:
     return np.where(bars.close > np.polyval(np.polyfit(t, bars.close, 1), t), -1.0, 1.0)
 
 
+def only_the_first_bar(bars: Bars) -> Floats:
+    """Knows the second bar at the first one, and does nothing else."""
+    result = np.zeros(len(bars))
+    result[0] = max(np.sign(bars.close[1] - bars.close[0]), 0.0)
+    return result
+
+
+def tiny_positions(bars: Bars) -> Floats:
+    """A Sharpe ratio does not depend on the size of the positions."""
+    return 5e-10 * next_bar(bars)
+
+
+def one_bar_after_a_jump(bars: Bars) -> Floats:
+    """Nothing but large moves count, and then the bar after them."""
+    change = moves(bars)
+    usual = np.sqrt(trailing(np.append(0.0, change[:-1] ** 2), 50))
+    result = np.zeros(len(bars))
+    jumps = np.flatnonzero(np.abs(change[60:-1]) > 2.8 * usual[60:-1]) + 60
+    result[jumps] = np.sign(change[jumps + 1])
+    return result
+
+
+class FilledOnce:
+    """A table that is made by the first call and used by all later ones."""
+
+    def __init__(self) -> None:
+        self.table: Floats | None = None
+
+    def __call__(self, bars: Bars) -> Floats:
+        if self.table is None:
+            self.table = scaled_over_everything(bars)
+        result = np.zeros(len(bars))
+        known = min(len(bars), len(self.table))
+        result[:known] = self.table[:known]
+        return result
+
+
 class RemembersTheLongest:
     """Keeps the signals of the longest series that it saw, and cuts them for a shorter one."""
 
@@ -145,6 +182,10 @@ LEAKING: dict[str, Callable[[], Rule]] = {
     "smoothed by frequencies": lambda: smoothed_by_frequencies,
     "trend removed": lambda: trend_removed,
     "remembers the longest": RemembersTheLongest,
+    "only the first bar": lambda: only_the_first_bar,
+    "tiny positions": lambda: tiny_positions,
+    "one bar after a jump": lambda: one_bar_after_a_jump,
+    "filled once": FilledOnce,
 }
 
 
@@ -246,6 +287,29 @@ def refitted(bars: Bars) -> Floats:
     return result
 
 
+def tiny_and_rounded(bars: Bars) -> Floats:
+    """Small positions whose last digits depend on the length of the series."""
+    return 1e-8 * rounds_differently(bars)
+
+
+def needs_both_sides(bars: Bars) -> Floats:
+    """Fitted every 100 bars on the past, and fails if this has no rise or no fall."""
+    change, result = moves(bars), np.zeros(len(bars))
+    for start in range(30, len(bars), 100):
+        past = np.sign(change[max(1, start - 60) : start])
+        if len(np.unique(past)) < 2:
+            raise ValueError("There is only one class")
+        result[start : start + 100] = np.sign(past.mean())
+    return result
+
+
+def last_known_volume(bars: Bars) -> Floats:
+    """Holes are filled with what was known before."""
+    known = np.maximum.accumulate(np.where(np.isnan(bars.volume), 0, np.arange(len(bars))))
+    volume = np.nan_to_num(bars.volume[known])
+    return np.append(0.0, np.sign(np.diff(volume)))
+
+
 class RemembersByContent:
     """Keeps its answers, but for exactly the same bars only."""
 
@@ -274,4 +338,7 @@ CLEAN: dict[str, Callable[[], Rule]] = {
     "after a crash": lambda: after_a_crash,
     "refitted": lambda: refitted,
     "remembers by content": RemembersByContent,
+    "tiny and rounded": lambda: tiny_and_rounded,
+    "needs both sides": lambda: needs_both_sides,
+    "last known volume": lambda: last_known_volume,
 }

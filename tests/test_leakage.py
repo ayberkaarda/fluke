@@ -1,12 +1,13 @@
 import numpy as np
 import pytest
+from scipy import signal as filters
 
 from fluke.compiled import Floats
 from fluke.data.bars import MAX_PRICE, MIN_PRICE, Bars
 from fluke.data.futures import Future, with_future
 from fluke.data.synthetic import Weather, World, market
 from fluke.engine import StrategyError
-from fluke.honesty.leakage import LeakReport, Method, Outcome, look_for_leaks
+from fluke.honesty.leakage import LeakReport, Method, Outcome, _places, look_for_leaks
 from fluke.strategies import Breakouts, CoinFlips, SingleRule
 from tests.leaks import CLEAN, LEAKING, Rule, next_bar
 from tests.worlds import from_closes
@@ -73,7 +74,7 @@ def test_names_the_variant_that_leaks(monkeypatch: pytest.MonkeyPatch) -> None:
             return rows
 
     bars = prices(Weather.RANDOM_WALK, 0, 300)
-    monkeypatch.setattr("fluke.honesty.leakage.BLOCK_BYTES", 8 * 300 * 10 * 3)
+    monkeypatch.setattr("fluke.engine.run.BLOCK_BYTES", 8 * 300 * 3)
     report = look_for_leaks(Family(), bars, cuts=10)
     assert report.first is not None
     assert report.largest is not None
@@ -104,7 +105,7 @@ def test_known_blind_spots() -> None:
 
     for rule in (waits_for_a_rare_size, knows_the_series_from_outside):
         assert look(rule, bars, 50).outcome is Outcome.NOTHING_FOUND
-    assert set(Outcome) == {"leak", "unrepeatable", "nothing-found"}
+    assert set(Outcome) == {"leak", "unrepeatable", "uncheckable", "nothing-found"}
 
 
 def test_says_if_a_strategy_never_moves() -> None:
@@ -116,16 +117,176 @@ def test_what_a_strategy_cannot_answer_is_an_error() -> None:
         result: Floats = bars.close[1500] * np.zeros(len(bars))
         return result
 
+    with pytest.raises(StrategyError, match="failed with all 1500 bars: IndexError"):
+        look(fails, prices(Weather.CLUSTERS, 0))
+
+
+def test_too_few_comparisons_are_never_called_clean() -> None:
+    bars = prices(Weather.CLUSTERS, 0)
+    ends = bars.close[-1]
+
     def needs_everything(bars: Bars) -> Floats:
         result: Floats = bars.close[1499] * np.zeros(len(bars))
         return result
 
-    for rule, message in (
-        (fails, "failed with 1500 bars: IndexError"),
-        (needs_everything, "works with all 1500 bars only"),
-    ):
-        with pytest.raises(StrategyError, match=message):
-            look(rule, prices(Weather.CLUSTERS, 0))
+    def refuses_other_futures(bars: Bars) -> Floats:
+        if len(bars) == 1500 and bars.close[-1] != ends:
+            raise SystemExit(0)
+        return np.zeros(len(bars))
+
+    for rule in (needs_everything, refuses_other_futures):
+        report = look(rule, bars)
+        assert report.outcome is Outcome.UNCHECKABLE
+        assert report.failed > 0
+        assert report.problem is not None
+        assert "failed with the first" in report.problem
+    assert "an invented future (rise): SystemExit" in str(report.problem)
+
+
+def test_a_failure_with_another_future_hides_no_leak() -> None:
+    def leaks_and_fails(bars: Bars) -> Floats:
+        if bars.returns().max() > 5:
+            raise ValueError("There is no such move")
+        return LEAKING["scaled over everything"]()(bars)
+
+    report = look(leaks_and_fails, prices(Weather.CLUSTERS, 0))
+    assert report.outcome is Outcome.LEAK
+    assert report.failed > 0
+
+
+def test_what_is_no_signal_is_counted_on_its_own() -> None:
+    def not_a_number_when_short(bars: Bars) -> Floats:
+        return np.full(len(bars), np.nan if len(bars) == 2 else 0.0)
+
+    report = look_for_leaks(
+        SingleRule(not_a_number_when_short, "x"), from_closes(1, 2, 3, 2).bars, cuts=4
+    )
+    assert (report.failed, report.invalid) == (0, 1)
+    assert report.problem is not None
+    assert "has the signal nan" in report.problem
+
+
+def test_asks_for_as_many_variants_as_the_engine() -> None:
+    """A rule can take another path if it is asked for many variants at once."""
+
+    class Family:
+        name = "family"
+        variants = 1000
+
+        def signals(self, bars: Bars, first: int, last: int) -> Floats:
+            rows = np.zeros((last - first, len(bars)))
+            return rows + next_bar(bars) if last - first >= 128 else rows
+
+    assert look_for_leaks(Family(), prices(Weather.CLUSTERS, 0), cuts=50).outcome is Outcome.LEAK
+
+
+def test_dice_that_agree_by_chance_are_no_leak() -> None:
+    bars = prices(Weather.CLUSTERS, 0, 200)
+    for seed in range(20):
+        random = np.random.default_rng(seed)
+
+        class Side:
+            """Not copied, so that every call throws again."""
+
+            name = "side"
+            variants = 1
+
+            def __deepcopy__(self, memo: object) -> "Side":
+                return self
+
+            def signals(self, bars: Bars, first: int, last: int) -> Floats:  # noqa: ARG002
+                return np.full((1, len(bars)), random.choice([-1.0, 1.0]))  # noqa: B023
+
+        report = look_for_leaks(Side(), bars, cuts=5)
+        assert report.outcome is Outcome.UNREPEATABLE, seed
+
+
+def test_one_random_variant_does_not_hide_the_leak_of_another() -> None:
+    random = np.random.default_rng(0)
+
+    class Family:
+        name = "family"
+        variants = 3
+
+        def __deepcopy__(self, memo: object) -> "Family":
+            return self
+
+        def signals(self, bars: Bars, first: int, last: int) -> Floats:  # noqa: ARG002
+            return np.stack([random.uniform(-1, 1, len(bars)), next_bar(bars), 0 * bars.close])
+
+    report = look_for_leaks(Family(), prices(Weather.CLUSTERS, 0), cuts=5)
+    assert (report.outcome, report.unrepeatable) == (Outcome.LEAK, 1)
+    assert report.first is not None
+    assert report.first.variant == 1
+
+
+def test_every_run_gets_a_strategy_that_remembers_nothing() -> None:
+    """A memory outside of the strategy can only be reset by whoever loads it."""
+    memory: list[Floats] = []
+
+    def filled_once(bars: Bars) -> Floats:
+        if not memory:
+            memory.append(LEAKING["scaled over everything"]()(bars))
+        result = np.zeros(len(bars))
+        known = min(len(bars), len(memory[0]))
+        result[:known] = memory[0][:known]
+        return result
+
+    def fresh() -> SingleRule:
+        memory.clear()
+        return SingleRule(filled_once, "x")
+
+    bars = prices(Weather.CLUSTERS, 0)
+    assert look_for_leaks(fresh(), bars, cuts=5, fresh=fresh).outcome is Outcome.LEAK
+
+
+def test_other_futures_have_the_class_of_the_bars() -> None:
+    class MyBars(Bars):
+        pass
+
+    def by_class(bars: Bars) -> Floats:
+        return np.full(len(bars), 1.0 if isinstance(bars, MyBars) else -1.0)
+
+    plain = prices(Weather.CLUSTERS, 0, 100)
+    mine = MyBars(plain.time, plain.open, plain.high, plain.low, plain.close, plain.volume)
+    assert look(by_class, mine, 5).outcome is Outcome.NOTHING_FOUND
+
+
+def test_cuts_before_and_after_the_largest_moves() -> None:
+    close = [100.0] * 1000
+    close[400:] = [200.0] * 600
+    places = _places(from_closes(*close).bars, 20)
+    assert {1, 2, 400, 401} <= set(places)
+    assert len(places) == 20
+
+
+def test_moves_at_the_limit_can_be_invented_again() -> None:
+    bars = from_closes(0.0007, 0.0007, 0.7, 0.7).bars
+    for seed in range(200):
+        with_future(bars, 2, Future.NOISE, seed)
+
+
+def test_ties_can_look_like_a_leak_and_rounding_tells_them_apart() -> None:
+    """The advice that the command gives."""
+    bars = prices(Weather.CLUSTERS, 0)
+
+    def share_of_rises(bars: Bars) -> Floats:
+        rises = np.append(0.0, (bars.returns() > 0).astype(np.float64))
+        result: Floats = filters.fftconvolve(rises, np.ones(10) / 10)[: len(bars)]
+        return result
+
+    def by_rounding(bars: Bars) -> Floats:
+        return np.where(share_of_rises(bars) > 0.5, 1.0, -1.0)
+
+    def rounded(bars: Bars) -> Floats:
+        return np.where(np.round(share_of_rises(bars), 9) > 0.5, 1.0, -1.0)
+
+    def leak(bars: Bars) -> Floats:
+        return np.where(np.round(bars.close / bars.close.mean(), 9) > 1, 1.0, -1.0)
+
+    assert look(by_rounding, bars).outcome is Outcome.LEAK
+    assert look(rounded, bars).outcome is Outcome.NOTHING_FOUND
+    assert look(leak, bars).outcome is Outcome.LEAK
 
 
 def test_counts_the_short_series_that_a_strategy_cannot_use() -> None:
@@ -137,8 +298,8 @@ def test_counts_the_short_series_that_a_strategy_cannot_use() -> None:
 
     report = look(needs_much, prices(Weather.CLUSTERS, 0))
     assert report.outcome is Outcome.LEAK
-    assert 0 < report.skipped < 20
-    assert look(next_bar, prices(Weather.CLUSTERS, 0)).skipped == 0
+    assert 0 < report.failed < 20
+    assert look(next_bar, prices(Weather.CLUSTERS, 0)).failed == 0
 
 
 def test_prints_nothing(capsys: pytest.CaptureFixture[str]) -> None:

@@ -13,9 +13,9 @@ from fluke import __version__
 from fluke.data import french, store, tables
 from fluke.data.bars import FindingKind, Market
 from fluke.data.checks import moment
-from fluke.data.synthetic import PlantedSignal, SignalKind, Weather, World
+from fluke.data.synthetic import PlantedSignal, SignalKind, Weather, World, hourly_with_holes
 from fluke.data.synthetic import market as make_market
-from fluke.honesty.leakage import LeakReport, Outcome, look_for_leaks
+from fluke.honesty.leakage import CUTS, LeakReport, Outcome, look_for_leaks
 from fluke.strategies.user import load_strategy
 
 SHOWN: Final = 10
@@ -158,8 +158,8 @@ def check(
         typer.Option(exists=True, dir_okay=False, help="Prices that `fluke data` kept."),
     ] = None,
     cuts: Annotated[
-        int, typer.Option(min=2, help="Places at which the future is taken away.")
-    ] = 50,
+        int, typer.Option(min=1, help="Places at which the future is taken away.")
+    ] = CUTS,
     seed: Annotated[int, typer.Option(min=0, help="Of the invented futures.")] = 0,
 ) -> None:
     """Look for signals that use the future, in a strategy of your own.
@@ -169,26 +169,52 @@ def check(
 
     The file defines `signal(bars)`, which returns one number from -1 to 1 for each bar, or an
     object `strategy` with several variants. `bars` has time, open, high, low, close and volume.
-    Without --market, two synthetic markets are used.
+    Without --market, three synthetic markets are used: two with daily bars, and one with hourly
+    bars, missing hours and holes in the volume. If your rule needs anything else, such as minutes
+    or holes in the prices, give it a market that has it.
 
     Nothing found is no proof: see docs/methods/leakage.md for what cannot be found. No result of
     the strategy is computed or shown. The exit code is 0 if nothing was found, 3 if the strategy
-    fails the check, and 1 if it could not be checked.
+    fails the check, 1 if it could not be checked, and 2 if an option is wrong.
     """
-    failed = False
+    outcomes = set()
     try:
         strategy = load_strategy(file)
-        for prices in _markets_for_check() if market is None else [store.load(market)]:
-            report = look_for_leaks(strategy, prices.bars, cuts=cuts, seed=seed)
-            _show_report(prices.name, report)
-            failed |= report.outcome is not Outcome.NOTHING_FOUND
+        given = None if market is None else [store.load(market)]
     except ValueError as error:
         raise _fail(error) from error
-    if failed:
+
+    def look(prices: Market) -> None:
+        report = look_for_leaks(
+            strategy, prices.bars, cuts=cuts, seed=seed, fresh=lambda: load_strategy(file)
+        )
+        _show_report(prices.name, report)
+        outcomes.add(report.outcome)
+
+    # A strategy that fails in one market may still leak in the next one.
+    for prices in given or _daily_markets():
+        try:
+            look(prices)
+        except ValueError as error:
+            typer.echo(f"Error: {prices.name}: {error}", err=True)
+            outcomes.add(Outcome.UNCHECKABLE)
+    if given is None:
+        try:
+            look(hourly_with_holes(1500, 2))
+        except ValueError as error:
+            typer.echo(f"Your rule does not work with holes in the volume: {error}")
+            try:
+                look(hourly_with_holes(1500, 2, holes=False))
+            except ValueError as again:
+                typer.echo(f"Error: {again}", err=True)
+                outcomes.add(Outcome.UNCHECKABLE)
+    if outcomes & {Outcome.LEAK, Outcome.UNREPEATABLE}:
         raise typer.Exit(3)
+    if Outcome.UNCHECKABLE in outcomes:
+        raise typer.Exit(1)
 
 
-def _markets_for_check() -> list[Market]:
+def _daily_markets() -> list[Market]:
     return [
         make_market(World(weather=weather, bars=1500, seed=seed))
         for seed, weather in enumerate((Weather.CLUSTERS, Weather.HEAVY_TAILS))
@@ -197,17 +223,35 @@ def _markets_for_check() -> list[Market]:
 
 def _show_report(market: str, report: LeakReport) -> None:
     typer.echo(f"{market}: {report.outcome}")
-    typer.echo(f"  {report.variants} variants over {report.bars} bars, {report.runs} runs")
-    if report.skipped:
-        typer.echo(f"  runs that failed because of too few bars and show nothing: {report.skipped}")
-    if report.outcome is Outcome.UNREPEATABLE:
-        typer.echo("  The same bars gave other signals the second time, so nothing can be tested")
+    typer.echo(
+        f"  {report.variants} variants over {report.bars} bars, {report.runs} runs, "
+        f"{report.changes} changes of the signal"
+    )
+    if report.failed or report.invalid:
+        typer.echo(
+            f"  runs that show nothing: {report.failed} failed and {report.invalid} gave no valid "
+            "signals"
+        )
+        typer.echo(f"  the first one: {report.problem}")
+    if report.outcome is Outcome.UNCHECKABLE:
+        typer.echo("  That is too many. Where a rule cannot work yet, it should return 0")
+    if report.unrepeatable:
+        typer.echo(
+            f"  {report.unrepeatable} variants gave other signals for the same bars, so nothing "
+            "can be said about them"
+        )
     for title, leak in (("first", report.first), ("largest", report.largest)):
         if leak is not None:
             typer.echo(
                 f"  {title}: the signal of variant {leak.variant} at bar {leak.bar} changes by "
                 f"{leak.size:.3g} with the bars from {leak.known} on ({leak.method})"
             )
+    if report.outcome is Outcome.LEAK:
+        typer.echo(
+            "  If a value of the rule lies exactly at its threshold, rounding alone can do this. "
+            "Round the\n  value to 9 digits before the comparison and check again: a rule that "
+            "really looks ahead\n  still does"
+        )
     if report.changes == 0:
         typer.echo("  The signal never changes in this market, so the check says little")
 
