@@ -1,0 +1,364 @@
+@layer components {
+  /* The controls stand on white, the result on yellow, from the top of the page to its end. */
+  .at-build:has(.build) {
+    --split: max(400px, calc((100% - 1440px) / 2 + 400px));
+    background: linear-gradient(90deg, #fff 0 var(--split), var(--color-sun) 0);
+
+    .topbar {
+      background: none;
+    }
+  }
+
+  .build {
+    .two {
+      display: grid;
+      grid-template-columns: 288px minmax(0, 1fr);
+      gap: 0 112px;
+    }
+
+    .set {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+      padding-block: 18px 32px;
+
+      h1 {
+        font-size: 34px;
+      }
+    }
+
+    .fam {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+
+      .btn {
+        padding-inline: 6px;
+      }
+    }
+
+    .where {
+      margin-top: 6px;
+      font-size: 16px;
+      overflow-wrap: anywhere;
+    }
+
+    .explain {
+      min-height: 46px;
+      margin: 10px 0 12px;
+      font-size: 16px;
+    }
+
+    .sl {
+      display: block;
+      margin-bottom: -6px;
+
+      span {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        font-weight: 600;
+      }
+    }
+
+    .peek {
+      display: grid;
+      grid-template-columns: 44px 1fr;
+      align-items: center;
+      min-height: 44px;
+      margin-top: 14px;
+      font-weight: 600;
+      line-height: 1.25;
+      cursor: pointer;
+
+      input {
+        width: 24px;
+        height: 24px;
+        accent-color: var(--color-mark);
+      }
+
+      small {
+        display: block;
+        font-size: var(--small);
+        font-weight: 400;
+      }
+    }
+
+    .tally {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-top: 16px;
+      border-top: 2px solid var(--color-ink);
+
+      .n {
+        display: flex;
+        align-items: flex-end;
+        gap: 12px;
+        font-size: 20px;
+        font-weight: 700;
+        line-height: 1.12;
+        white-space: pre-line;
+
+        b {
+          color: var(--color-mark);
+          font-size: 88px;
+          font-weight: 900;
+          font-variant-numeric: tabular-nums;
+          line-height: 0.8;
+        }
+      }
+    }
+
+    .dots {
+      display: grid;
+      grid-template-columns: repeat(18, 12px);
+      gap: 4.2px;
+      min-height: 12px;
+
+      i {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: var(--color-ink);
+      }
+
+      .me {
+        background: var(--color-mark);
+        box-shadow:
+          0 0 0 1.5px #fff,
+          0 0 0 3.5px var(--color-mark);
+      }
+    }
+
+    .lesson {
+      min-height: 72px;
+    }
+
+    .right {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      padding-block: 18px 24px;
+    }
+
+    .top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 24px;
+      min-height: 100px;
+
+      h2 {
+        font-size: 40px;
+        line-height: 1.05;
+      }
+
+      p {
+        margin-top: 6px;
+      }
+    }
+
+    .beside {
+      flex: none;
+    }
+
+    .o6 {
+      display: none;
+    }
+
+    .curve {
+      height: 292px;
+    }
+
+    .rail {
+      overflow: hidden;
+      margin-top: 14px;
+      padding-inline: 16px;
+      border-radius: 12px;
+
+      .wrap {
+        padding: 0;
+      }
+
+      button {
+        min-height: 60px;
+      }
+
+      li + li button {
+        padding-left: 12px;
+      }
+
+      button b {
+        font-size: 16px;
+      }
+    }
+
+    .pileh {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 24px;
+      margin-top: 18px;
+
+      p {
+        font-size: 20px;
+        font-weight: 700;
+      }
+    }
+
+    .pile {
+      height: 196px;
+    }
+  }
+
+  @media (max-width: 1099px) {
+    .at-build:has(.build) {
+      background: #fff;
+
+      .topbar {
+        background: var(--color-sun);
+      }
+    }
+
+    /* One column: result, count, settings, steps, luck. */
+    .build {
+      .two {
+        display: flex;
+        flex-direction: column;
+        gap: 0;
+        padding-inline: 0;
+      }
+
+      .set,
+      .right,
+      .o5 {
+        display: contents;
+      }
+
+      .o {
+        padding-inline: var(--edge);
+      }
+
+      .o1 {
+        order: 1;
+        padding-block: 8px;
+        background: var(--color-sun);
+      }
+
+      .o2 {
+        order: 2;
+        padding-bottom: 14px;
+        background: var(--color-sun);
+      }
+
+      .o3 {
+        order: 3;
+        padding-block: 16px 12px;
+      }
+
+      .o4 {
+        order: 6;
+      }
+
+      .o5 > * {
+        margin-inline: var(--edge);
+      }
+
+      .o5 .n {
+        order: 4;
+
+        b {
+          font-size: 72px;
+        }
+      }
+
+      .dots {
+        order: 5;
+        grid-template-columns: repeat(auto-fill, 12px);
+        margin-block: 14px 18px;
+      }
+
+      .lesson {
+        order: 7;
+        margin-top: 12px;
+      }
+
+      .o5 .acts {
+        order: 8;
+      }
+
+      .o6 {
+        display: block;
+        order: 9;
+
+        .main {
+          width: 100%;
+          margin-top: 18px;
+        }
+      }
+
+      .sl {
+        margin-bottom: -4px;
+      }
+
+      .top {
+        flex-direction: column;
+        gap: 6px;
+        min-height: 104px;
+
+        h2 {
+          font-size: 26px;
+        }
+
+        p {
+          margin-top: 2px;
+          font-size: 16px;
+        }
+      }
+
+      .beside {
+        display: none;
+      }
+
+      .curve {
+        height: 190px;
+      }
+
+      .rail {
+        order: 10;
+        margin-top: 18px;
+        padding-inline: var(--edge);
+        border-radius: 0;
+      }
+
+      .o8 {
+        order: 11;
+        padding-bottom: 20px;
+      }
+
+      .pileh {
+        flex-direction: column;
+        gap: 4px;
+      }
+    }
+  }
+
+  @media (max-width: 899px) {
+    .build .rail {
+      overflow: visible;
+
+      li button,
+      li + li button {
+        min-height: 48px;
+        padding-left: 0;
+      }
+
+      li button[aria-current],
+      li + li button[aria-current] {
+        padding: 6px 12px;
+      }
+    }
+  }
+}
