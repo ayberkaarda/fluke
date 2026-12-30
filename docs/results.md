@@ -60,8 +60,8 @@ Verdict "not explained by luck alone", with the reality check alone in brackets:
 | 3.0 | 10 | 75.1 % (91.9 %) | 99.4 % (99.9 %) | 100.0 % (100.0 %) | 100.0 % (100.0 %) |
 | 3.0 | 100 | 63.6 % (90.2 %) | 95.8 % (99.9 %) | 99.8 % (100.0 %) | 100.0 % (100.0 %) |
 
-- **Weak edges are missed.** With a true ratio of 1 and ten years of daily returns, the verdict finds the edge in 15.9 % of the cases with 10 trials and in 9.8 % with 100. "Consistent with luck" does not mean that there is nothing.
-- With a true ratio of 0.5, the verdict is hardly ever against luck, and more bars do not help here. The spread of the trials, which the deflated ratio measures, then comes from real differences between the rules and counts as luck.
+- **Weak edges are missed.** With a true ratio of 1 and ten years of daily returns, the verdict speaks against luck in 15.9 % of the cases with 10 trials and in 9.8 % with 100. "Consistent with luck" does not mean that there is nothing.
+- With a true ratio of 0.5, the verdict is hardly ever against luck, and more bars do not help. Costs are the reason: measured afterwards in 60 worlds of 5,000 bars with 10 trials, they leave about 0.28 of the 0.5. They also cost the fast rules much more than the slow ones, which spreads the trials apart. The deflated ratio takes this spread for luck and asks for about 0.4, which is more than the edge itself.
 - The reality check alone would find much more and stays within 5 % as well. The rule with both was fixed before the study and is kept; the verdict shows the value of each method, so that the difference can be seen.
 - These rates belong to this family of rules. With other rules, other signals or higher costs they are different.
 - The methods disagreed in 19.2 % of all runs.
