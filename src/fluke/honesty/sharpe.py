@@ -12,6 +12,14 @@ from typing import Final
 import numpy as np
 
 from fluke.compiled import Floats
+from fluke.honesty.dependence import (
+    FEWEST_GROUPS,
+    GROUPS,
+    group_count,
+    group_sums,
+    student,
+    student_quantile,
+)
 
 NORMAL: Final = NormalDist()
 EULER_GAMMA: Final = 0.5772156649015329
@@ -29,20 +37,39 @@ class Record:
     skew: float
     kurtosis: float
     """3 for a normal distribution."""
+    groups: int = 0
+    """Into how many groups of neighbours the returns were cut; 0 if there were too few."""
+    group_error: float = 0.0
+    """Standard error that allows for returns that depend on the ones before."""
 
     @property
     def error(self) -> float:
-        """Standard error of the Sharpe ratio."""
+        """Standard error of the Sharpe ratio, if no return depends on the ones before it."""
         s = self.sharpe
         shape = 1 - self.skew * s + (self.kurtosis - 1) / 4 * s * s
         return math.sqrt(max(shape, 0.0) / (self.bars - 1))
 
     def probability_above(self, threshold: float) -> float:
-        """The probabilistic Sharpe ratio: how sure it is that the true one is above."""
+        """The probabilistic Sharpe ratio: how sure it is that the true one is above.
+
+        It is computed with both standard errors, and the less certain answer counts.
+        """
         distance = self.sharpe - threshold
-        if self.error == 0:
-            return float(distance > 0)
-        return NORMAL.cdf(distance / self.error)
+        answers = [NORMAL.cdf(distance / self.error) if self.error else float(distance > 0)]
+        if self.groups:
+            ratio = (
+                distance / self.group_error if self.group_error else math.copysign(1e9, distance)
+            )
+            answers.append(student(ratio, self.groups - 1))
+        return min(answers, key=lambda answer: answer if distance > 0 else -answer)
+
+    def reach(self, share: float) -> float:
+        """How far the interval that holds this share of the cases goes to each side."""
+        side = (1 + share) / 2
+        reaches = [NORMAL.inv_cdf(side) * self.error]
+        if self.groups:
+            reaches.append(student_quantile(side, self.groups - 1) * self.group_error)
+        return max(reaches)
 
 
 def record(returns: Floats) -> Record:
@@ -52,11 +79,22 @@ def record(returns: Floats) -> Record:
         raise ValueError("Returns that do not vary have no Sharpe ratio")
     centred = returns - returns.mean()
     size = float(np.mean(centred**2))
+    sharpe = float(returns.mean()) / deviation
+    groups, group_error = 0, 0.0
+    if len(returns) >= GROUPS:
+        # What each return adds to the ratio, to the first order: Lo (2002), appendix A.
+        scaled = centred / math.sqrt(size)
+        parts = scaled - sharpe / 2 * (scaled**2 - 1)
+        groups = max(FEWEST_GROUPS, min(group_count(returns), group_count(parts)))
+        sums = group_sums(parts[None, :], groups)[0]
+        group_error = float(sums.std(ddof=1)) * math.sqrt(groups) / len(returns)
     return Record(
-        sharpe=float(returns.mean()) / deviation,
+        sharpe=sharpe,
         bars=len(returns),
         skew=float(np.mean(centred**3)) / size**1.5,
         kurtosis=float(np.mean(centred**4)) / size**2,
+        groups=groups,
+        group_error=group_error,
     )
 
 

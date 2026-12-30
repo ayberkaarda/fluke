@@ -1,15 +1,22 @@
 import itertools
 import math
-from statistics import NormalDist
 
 import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from scipy import stats
 
 from fluke.compiled import Floats
+from fluke.honesty.dependence import (
+    block_length,
+    group_count,
+    group_sums,
+    student,
+    student_quantile,
+)
 from fluke.honesty.overfitting import overfitting_probability
-from fluke.honesty.reality import _blocks, block_length, reality_check
+from fluke.honesty.reality import reality_check
 from fluke.honesty.sharpe import (
     Record,
     average_correlation,
@@ -18,7 +25,7 @@ from fluke.honesty.sharpe import (
     record,
     sharpe_ratios,
 )
-from fluke.honesty.verdict import luck_tests
+from fluke.honesty.verdict import Trials, luck_tests
 
 YEAR = 250
 
@@ -100,47 +107,142 @@ def test_effective_trials_between_one_and_all() -> None:
     assert effective_trials(100, -0.01) == 100, "opposites are not more than independent"
 
 
+def reality(returns: Floats, seed: int, groups: int = 64) -> float:
+    """The p-value of the best row."""
+    chosen = int(np.nanargmax(sharpe_ratios(returns)))
+    return reality_check(group_sums(returns), chosen, groups, seed)
+
+
+def persistent(random: np.random.Generator, rows: int, bars: int, memory: float) -> Floats:
+    """Returns around 0 of which each keeps a part of the one before."""
+    values = random.standard_normal((rows, bars))
+    values[:, 0] /= math.sqrt(1 - memory**2)
+    for t in range(1, bars):
+        values[:, t] += memory * values[:, t - 1]
+    return values
+
+
 def test_the_reality_check_agrees_with_theory_for_independent_variants() -> None:
     for seed in range(8):
         returns = noise(50, 2000, seed)
-        best = sharpe_ratios(returns).max() * math.sqrt(2000)
-        exact = 1 - NormalDist().cdf(best) ** 50
-        assert reality_check(returns, seed) == pytest.approx(exact, abs=0.05)
+        sums = group_sums(returns)
+        ratios = sums.mean(axis=1) / sums.std(axis=1, ddof=1) * 8
+        chosen = int(np.argmax(ratios))
+        exact = 1 - student(ratios[chosen], 63) ** 50
+        assert reality_check(sums, chosen, 64, seed) == pytest.approx(exact, abs=0.06)
 
 
 def test_the_reality_check_agrees_with_a_plain_bootstrap() -> None:
-    returns = noise(70, 60, 5)  # More than one chunk of variants.
-    starts, ends, first = _blocks(60, 9, 200)
-    observed = sharpe_ratios(returns).max()
-    centred = returns - returns.mean(axis=1, keepdims=True)
+    """Romano and Wolf (2005), equation 11: every resample has its own standard error."""
+    sums = group_sums(noise(20, 640, 5))  # More than one chunk of variants.
+    ratios = sharpe_ratios(sums)
+    chosen = int(np.argmax(ratios))
+    centred = sums - sums.mean(axis=1, keepdims=True)
+    draws = np.random.default_rng(9).multinomial(64, np.full(64, 1 / 64), 200)
     above: int = 0
-    for r in range(200):
-        parts = [np.arange(starts[i], ends[i]) for i in range(first[r], first[r + 1])]
-        chosen = np.concatenate(parts)
-        assert len(chosen) == 60
-        above += int(sharpe_ratios(centred[:, chosen]).max() >= observed)
-    assert reality_check(returns, 9, resamples=200) == (above + 1) / 201
-
-
-def test_blocks_have_the_stated_mean_length_and_use_all_bars() -> None:
-    starts, ends, _ = _blocks(1000, 0, 2000)
-    # Blocks that go around the end count twice, and the last one of each resample is cut.
-    assert np.mean(ends - starts) == pytest.approx(block_length(1000), rel=0.05)
-    used = np.zeros(1001)
-    np.add.at(used, starts, 1)
-    np.add.at(used, ends, -1)
-    usage = np.cumsum(used)[:1000] / 2000
-    assert usage.mean() == pytest.approx(1)
-    assert np.abs(usage - 1).max() < 0.25
+    for counts in draws:
+        resample = centred[:, np.repeat(np.arange(64), counts)]
+        above += int(sharpe_ratios(resample).max() >= ratios[chosen])
+    assert reality_check(sums, chosen, 64, 9, resamples=200) == (above + 1) / 201
 
 
 def test_related_variants_count_less_in_the_reality_check() -> None:
     """A hundred copies are one trial."""
     one = noise(1, 1000, 4) + 0.001
     copies = np.repeat(one, 100, axis=0)
-    assert reality_check(copies, 1) == reality_check(one, 1)
+    assert reality(copies, 1) == reality(one, 1)
     others = np.vstack([one, noise(99, 1000, 5)])
-    assert reality_check(others, 1) > 3 * reality_check(one, 1)
+    assert reality(others, 1) > 3 * reality(one, 1)
+
+
+def test_nothing_that_is_added_makes_the_reality_check_milder() -> None:
+    """So nobody can water down the trials after having seen the best one."""
+    one = noise(1, 1000, 4) + 0.0007
+    found = [group_sums(one)]
+    before = reality_check(found[0], 0, 64, 1)
+    scaled = one * np.linspace(0.01, 1, 900)[:, None]
+    for more in (scaled, noise(50, 1000, 5), -one, noise(300, 1000, 6) - 0.001):
+        found.append(group_sums(more))
+        value = reality_check(np.vstack(found), 0, 64, 1)
+        assert value >= before
+        before = value
+
+
+def test_the_reality_check_refuses_what_it_cannot_use() -> None:
+    """A row that never varies is no rival, and nothing about it can be the largest."""
+    luck = group_sums(noise(1, 640, 3))
+    steady = np.ones((1, 64))
+    assert reality_check(np.vstack([luck, steady]), 0, 64, 0) == reality_check(luck, 0, 64, 0)
+    with pytest.raises(ValueError, match="do not vary"):
+        reality_check(np.vstack([luck, steady]), 1, 64, 0)
+    with pytest.raises(ValueError, match="finite"):
+        reality_check(np.vstack([luck, steady * np.nan]), 0, 64, 0)
+
+
+@pytest.mark.parametrize("freedom", [1, 2, 7, 15, 31, 63])
+def test_the_distribution_of_student(freedom: int) -> None:
+    for value in (-50.0, -2.5, -0.3, 0.0, 0.7, 1.9, 6.0, math.inf):
+        assert student(value, freedom) == pytest.approx(stats.t.cdf(value, freedom), abs=1e-13)
+    assert student_quantile(0.95, freedom) == pytest.approx(stats.t.ppf(0.95, freedom))
+
+
+def test_the_block_length_against_the_true_one() -> None:
+    """Politis and White (2004), equation 14, for returns that keep a known part of the last one.
+
+    The sums over all lags are 2a / (1 - a)^2 times and (1 + a) / (1 - a) times the variance.
+    """
+    random = np.random.default_rng(0)
+    for memory in (0.3, 0.7):
+        slope = 2 * memory / (1 - memory) ** 2
+        spectrum = (1 + memory) / (1 - memory)
+        true = (1.5 * slope**2 / spectrum**2 * 5000) ** (1 / 3)
+        found = [block_length(row) for row in persistent(random, 200, 5000, memory)]
+        assert np.median(found) == pytest.approx(true, rel=0.1)
+    assert np.median([block_length(row) for row in noise(200, 5000)]) < 5
+    assert block_length(np.ones(100)) == 1
+
+
+def test_groups_get_longer_with_dependence() -> None:
+    random = np.random.default_rng(1)
+    counts = [
+        np.mean([group_count(row) for row in persistent(random, 40, 2500, memory)])
+        for memory in (0.0, 0.7, 0.95)
+    ]
+    assert counts[0] == 64
+    assert counts[0] > counts[1] > counts[2] >= 8
+
+
+def test_five_signs_are_no_evidence() -> None:
+    """A hundred bars at 1 % each time, and five fair coins for the signs: the exact chance of at
+    least four times up is 6 in 32, however many bars there are.
+    """
+    random = np.random.default_rng(0)
+    for signs in ((1, 1, 1, 1, -1), (1, 1, 1, -1, 1)):
+        returns = np.repeat(signs, 100) * 0.01 + random.normal(0, 1e-4, 500)
+        tests = luck_tests(returns[None, :], 0)
+        assert tests.deflated > 0.05
+        assert tests.reality > 0.05
+
+
+@pytest.mark.parametrize("memory", [0.3, 0.9])
+def test_persistent_returns_do_not_pass_for_an_edge(memory: float) -> None:
+    """Without the groups the first test would be wrong in 13 % and 40 % of these cases."""
+    random = np.random.default_rng(2)
+    wrong = np.zeros(2)
+    for seed, row in enumerate(persistent(random, 600, 1250, memory)):
+        tests = luck_tests(row[None, :], seed)
+        wrong += [tests.deflated <= 0.05, tests.reality <= 0.05]
+    # The groups are not quite independent, so 6 % are allowed here. The study has the exact rates.
+    assert wrong.max() <= stats.binom.ppf(1 - 1e-4, 600, 0.06)
+
+
+def test_the_error_with_groups_is_the_spread_over_many_samples() -> None:
+    random = np.random.default_rng(4)
+    draws = persistent(random, 3000, 1250, 0.6) + 0.1
+    spread = sharpe_ratios(draws).std()
+    found = [record(row) for row in draws[:300]]
+    assert np.mean([one.group_error for one in found]) == pytest.approx(spread, rel=0.1)
+    assert np.mean([one.error for one in found]) < 0.6 * spread
 
 
 def test_overfitting_on_a_small_table() -> None:
@@ -158,19 +260,32 @@ def test_overfitting_on_a_small_table() -> None:
 def test_overfitting_agrees_with_a_plain_version(variants: int, bars: int, seed: int) -> None:
     returns = noise(variants, bars, seed)
     returns[1] = returns[0]  # A tie in every split.
+    returns[-1] = np.where(np.arange(bars) % 2, 0.5, -0.4)  # Ties in the training part, too.
+    returns[0, : bars // 2] = returns[-1, : bars // 2]
     length = bars // 6
     used = returns[:, bars - 6 * length :]
     behind = []
     for choice in itertools.combinations(range(6), 3):
         training = np.isin(np.arange(6 * length) // length, choice)
         inside, outside = (np.nan_to_num(sharpe_ratios(used[:, s])) for s in (training, ~training))
-        best = int(np.argmax(inside))
-        less = np.sum(outside < outside[best])
-        equal = np.sum(outside == outside[best])
-        rank = less + (equal + 1) / 2
-        logit = math.log(rank / (variants + 1) / (1 - rank / (variants + 1)))
-        behind.append(logit <= 1e-12)
+        late = []
+        for best in np.flatnonzero(inside >= inside.max() - 1e-9):
+            less = np.sum(outside < outside[best] - 1e-9)
+            equal = np.sum(np.abs(outside - outside[best]) <= 1e-9)
+            rank = less + (equal + 1) / 2
+            logit = math.log(rank / (variants + 1) / (1 - rank / (variants + 1)))
+            late.append(logit <= 1e-12)
+        behind.append(np.mean(late))
     assert overfitting_probability(returns, 6) == pytest.approx(np.mean(behind))
+
+
+def test_the_order_of_the_variants_does_not_matter_for_overfitting() -> None:
+    """Two variants share the first place in the training part, and differ in the other one."""
+    good, bad, middle = [2.0, 1.0], [-1.0, -2.0], [0.5, -0.4]
+    rows = [good + good + bad + bad, good * 4, middle * 4]
+    # Only the split that trains on blocks 1 and 2 has the tie. There one of the two falls behind.
+    for order in itertools.permutations(rows):
+        assert overfitting_probability(np.array(order), 4) == pytest.approx(0.5 / 6)
 
 
 def test_overfitting_for_luck_and_for_skill() -> None:
@@ -196,11 +311,30 @@ def test_all_trials_count_and_not_only_the_best() -> None:
     assert alone.overfitting is None
     assert tests.deflated > 0.2
     assert tests.reality > 0.2
-    # If only the best one is handed in, the ledger still knows that there were 200.
-    hidden = luck_tests(returns[tests.variant : tests.variant + 1], 0, share=1 / 200)
-    assert hidden.effective_trials == pytest.approx(200)
+    # If only the best one is handed in, the ledger still has the others.
+    study = Trials(group_sums(returns), sharpe_ratios(returns), tests.variant, 199)
+    hidden = luck_tests(returns[tests.variant : tests.variant + 1], 0, study=study)
+    assert hidden.reality == tests.reality
     assert hidden.deflated > 0.2
-    assert hidden.reality == pytest.approx(min(1, alone.reality * 200))
+    # Of trials in other markets only the number counts.
+    study = Trials(study.sums[[tests.variant]], study.ratios[[tests.variant]], 0, 199, 200)
+    elsewhere = luck_tests(returns[tests.variant : tests.variant + 1], 0, study=study)
+    assert elsewhere.effective_trials == pytest.approx(200)
+    assert elsewhere.deflated > 0.2
+    assert elsewhere.reality == pytest.approx(min(1, alone.reality * 200))
+
+
+def test_copies_of_a_trial_change_nothing() -> None:
+    """Neither the same signals again nor the same position in another size is another trial."""
+    returns = noise(12, 1000, 1)
+    tests = luck_tests(returns, 0)
+    best = returns[tests.variant]
+    for copies in (np.tile(best, (99, 1)), best * np.linspace(0.1, 0.99, 99)[:, None]):
+        again = luck_tests(np.vstack([returns, copies]), 0)
+        assert again.effective_trials == pytest.approx(tests.effective_trials)
+        assert again.expected_maximum == pytest.approx(tests.expected_maximum)
+        assert again.reality == tests.reality
+        assert again.overfitting == tests.overfitting
 
 
 def test_crashes_make_a_ratio_less_certain() -> None:
@@ -217,8 +351,17 @@ def test_crashes_make_a_ratio_less_certain() -> None:
     assert tests.deflated == pytest.approx(1 - odd.probability_above(0))
 
 
+def test_a_steady_variant_is_no_rival() -> None:
+    """The same return in every bar has no Sharpe ratio, so it is neither chosen nor compared."""
+    luck = noise(3, 1001)  # Groups of 15 and of 16 bars, so that even steady returns differ.
+    alone = luck_tests(luck, 0)
+    tests = luck_tests(np.vstack([np.full(1001, 0.01), luck]), 0)
+    assert tests.variant == alone.variant + 1
+    assert tests.reality == alone.reality
+
+
 def test_a_variant_that_does_nothing_counts_but_never_wins() -> None:
     returns = np.vstack([np.zeros((5, 600)), noise(5, 600) - 0.001])
     tests = luck_tests(returns, 0)
     assert tests.variant >= 5
-    assert tests.effective_trials > 9
+    assert tests.effective_trials > 5, "all that do nothing are one trial"
