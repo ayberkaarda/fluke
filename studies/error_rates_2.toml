@@ -1,0 +1,89 @@
+# The second design of the error-rate study. It was committed before the main run.
+#
+# The first study belongs to tests that did not allow for returns that depend on the ones before
+# them, and to another way to count trials that were not shown. Both have changed, so its rates
+# say nothing about the present verdict. This one has other seeds and two more parts.
+#
+# Questions: how often does Fluke say "not explained by luck alone" about the best variant,
+#   [null]        if there is nothing but luck,
+#   [skill]       if one variant has a real edge,
+#   [persistent]  if the returns are worth nothing, but each depends on the ones before it,
+#   [whole]       if everything goes the way of a user: earlier trials in the same ledger, the
+#                 check for look-ahead, the costs, the verdict, and then a final period?
+#
+# Rule for the verdict, as in src/fluke/honesty/verdict.py: the reality check and the deflated
+# Sharpe ratio both have to be at 0.05 or below, and with a final period the new data as well.
+#
+# Rule for the target "at most 5 % at the 5 % level":
+#   1. For each number of trials, all runs of [null] are taken together. The target is reached if
+#      the upper end of the two-sided 95 % Clopper-Pearson interval is at most 5 %. The interval is
+#      for the mean rate of these cells, which all have the same number of runs. The cells differ,
+#      which makes the count vary less than a binomial one, so the interval is wide enough
+#      (Hoeffding 1956). It says nothing about cells that are not in the design.
+#   2. Every single cell is published. A cell is called too high if its rate is above 5 % in a
+#      one-sided binomial test at the level 0.05 / (number of cells of the part).
+#   3. The rates of each method alone are published as well. They are no part of the target.
+#   4. A kind of dependence is called out of reach for a number of returns if one of its cells is
+#      too high for the verdict. The method page then states it as a limit.
+#   5. [whole] is judged like [null], with and without the final period.
+#   6. If a target is missed, that is published. The rules are not changed to reach it.
+#
+# Seeds: every run gets its own from (base, cell, run). While the program was written, only the
+# development base was used. Before that, pilot runs of the methods with seeds of their own (77,
+# 78 and 79) decided between two ways to resample and set the length of the groups to twice the
+# estimated block length.
+
+development_base = 2
+main_base = 20261231
+
+[null]
+runs = 1000
+weathers = ["random-walk", "clusters", "heavy-tails", "regimes"]
+returns = [500, 1250, 2500]
+trials = [10, 100, 1000]
+# unrelated: coins that are thrown every 5 bars, each for itself.
+# related: crossings of moving averages with neighbouring settings.
+families = ["unrelated", "related"]
+# Almost no costs. Costs push every rule without an edge below zero, which would flatter the rate.
+fee = 0.000001
+spread = 0.0
+slippage = 0.0
+
+[skill]
+runs = 400
+weathers = ["random-walk", "clusters", "heavy-tails", "regimes"]
+returns = [500, 1250, 2500, 5000]
+# Momentum rules with different lookbacks. One of them is exactly the planted signal of 20 bars,
+# and its neighbours resemble it.
+trials = [10, 100]
+# Annual Sharpe ratio of the planted signal before costs, with 252 bars per year.
+sharpes = [0.5, 1.0, 1.5, 2.0, 3.0]
+fee = 0.0002
+spread = 0.0002
+slippage = 0.05
+
+[persistent]
+runs = 1000
+# memory: each return keeps this part of the one before it.
+# signs: the sign is thrown anew after this many bars only, with noise of a tenth of its size.
+kinds = [
+    "memory 0.3", "memory 0.6", "memory 0.9", "memory 0.97", "signs 20", "signs 50", "signs 100",
+]
+returns = [500, 1250, 2500]
+# With more than one trial, half of the variance is common to all of them.
+trials = [1, 10, 100]
+
+[whole]
+runs = 200
+weathers = ["random-walk", "clusters", "heavy-tails", "regimes"]
+returns = [1250]
+final = 250
+trials = [10, 100]
+families = ["unrelated", "related"]
+# Tried before in the same ledger: so many coins in this market, and as many in another one.
+earlier = 50
+# With an edge the family is always the one of [skill], and so are the costs.
+sharpes = [2.0, 3.0]
+fee = 0.000001
+spread = 0.0
+slippage = 0.0
