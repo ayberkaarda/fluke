@@ -1,4 +1,5 @@
 import dataclasses
+from collections.abc import Callable
 from pathlib import Path
 from typing import get_args
 
@@ -8,8 +9,9 @@ import pytest
 from fluke.compiled import Floats
 from fluke.data.bars import Bars, Market
 from fluke.data.synthetic import PlantedSignal, SignalKind, Weather, World, market
-from fluke.engine import CostModel, Results, backtest, open_final_period
+from fluke.engine import CostModel, Results, StrategyError, backtest, run
 from fluke.engine.run import UnauditedSignals
+from fluke.honesty.final import open_final_period
 from fluke.honesty.leakage import LeakReport, look_for_leaks
 from fluke.honesty.ledger import Ledger
 from fluke.honesty.verdict import (
@@ -224,18 +226,117 @@ def test_point_in_time_changes_nothing_for_an_honest_rule() -> None:
     )
 
 
+def values(found: Judgement) -> dict[MethodName, float]:
+    return {method.name: method.value for method in found.methods}
+
+
 def test_trials_that_are_not_shown_count_as_well(ledger: Ledger) -> None:
     """Whoever hands in only the best one of many does not get around the number of trials."""
     prices = world(sharpe=2, bars=1501)
     first = judgement(audit(prices, Momentum((5,)), LOW, ledger))
     assert first.trials == 1
     backtest(prices, CoinFlips(500, 5, 1), COSTS, ledger)
-    backtest(world(seed=9), CoinFlips(500, 5, 2), COSTS, ledger)
     second = judgement(audit(prices, Momentum((5,)), LOW, ledger))
-    assert second.trials == 1001
-    values = [{m.name: m.value for m in found.methods} for found in (first, second)]
+    assert second.trials == 501
+    for number in range(2):
+        backtest(world(seed=9 + number), CoinFlips(500, 5, 2), COSTS, ledger)
+    third = judgement(audit(prices, Momentum((5,)), LOW, ledger))
+    assert third.trials == 1501
+    one, two, three = (values(found) for found in (first, second, third))
     for name in (MethodName.REALITY_CHECK, MethodName.DEFLATED_SHARPE):
-        assert values[1][name] > 10 * values[0][name]
+        assert two[name] > 10 * one[name]
+        assert three[name] > two[name]
+    # Each other market is one more chance to be lucky.
+    assert three[MethodName.REALITY_CHECK] == pytest.approx(
+        min(1, 3 * two[MethodName.REALITY_CHECK])
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class Resized:
+    """The same position in many sizes."""
+
+    variants: int
+    name: str = "resized"
+
+    def signals(self, bars: Bars, first: int, last: int) -> Floats:
+        sizes = np.linspace(1, 0.1, self.variants)[first:last, None]
+        found: Floats = Momentum((5,)).signals(bars, 0, 1) * sizes
+        return found
+
+
+def test_the_trials_cannot_be_watered_down(tmp_path: Path) -> None:
+    """The winner again in 900 sizes, after a hundred others were tried."""
+    found = []
+    for variants in (1, 901):
+        ledger = Ledger.new(tmp_path / f"{variants}.ledger")
+        backtest(world(sharpe=2), CoinFlips(100, 5, 0), LOW, ledger)
+        found.append(judgement(audit(world(sharpe=2), Resized(variants), LOW, ledger)))
+    one, many = map(values, found)
+    assert one[MethodName.REALITY_CHECK] > 0.05
+    for name in (MethodName.REALITY_CHECK, MethodName.DEFLATED_SHARPE):
+        assert many[name] == pytest.approx(one[name], rel=1e-3)
+    assert found[1].conclusion is Conclusion.LUCK
+
+
+def crash_after(calls: int, work: Callable[..., Floats]) -> Callable[..., Floats]:
+    left = iter([work] * calls)
+
+    def worked(*given: object) -> Floats:
+        for one in left:
+            return one(*given)
+        raise ZeroDivisionError
+
+    return worked
+
+
+def test_a_trial_without_a_result_counts(ledger: Ledger, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a crash the ledger has the trial, and nobody knows how good it was."""
+    prices = world(sharpe=3)
+    first = values(judgement(audit(prices, Momentum((5,)), LOW, ledger)))
+    with monkeypatch.context() as patch:
+        # Buy-and-hold is measured first, and it is no trial.
+        patch.setattr("fluke.engine.run._run", crash_after(1, run._run))
+        with pytest.raises(ZeroDivisionError):
+            backtest(prices, CoinFlips(9, 5, 1), LOW, ledger)
+    second = values(judgement(audit(prices, Momentum((5,)), LOW, ledger)))
+    assert second[MethodName.REALITY_CHECK] == pytest.approx(10 * first[MethodName.REALITY_CHECK])
+
+
+def test_evidence_refuses_a_ledger_that_did_not_make_it(tmp_path: Path) -> None:
+    """The other ledger knows the best variant, but not the 900 that were tried before it."""
+    honest, short = (Ledger.new(tmp_path / name) for name in ("honest", "short"))
+    prices = world(sharpe=2)
+    backtest(prices, CoinFlips(900, 5, 0), LOW, honest)
+    results, free, report = parts(prices, honest)
+    parts(prices, short)
+    Evidence(results, free, report, honest)
+    with pytest.raises(RefusedError) as refused:
+        Evidence(results, free, report, short)
+    assert refused.value.reason is Reason.NOT_IN_LEDGER
+
+
+def test_costs_that_nobody_paid_are_none(ledger: Ledger) -> None:
+    """Slippage follows the last moves, and at the first bar there are none."""
+    long = SingleRule(lambda bars: np.ones(len(bars)), "long")
+    costs = CostModel(fee=0, spread=0, slippage=0.1)
+    found = audit(world(), long, costs, ledger)
+    assert isinstance(found, NoVerdict)
+    assert found.reason is Reason.NO_COSTS
+
+
+def test_a_flat_market_gives_no_verdict(ledger: Ledger) -> None:
+    whole = world()
+    flat = dataclasses.replace(
+        whole, bars=Bars.from_closes(whole.bars.time, np.full(1501, 100.0)), truth=None
+    )
+
+    def late(bars: Bars) -> Floats:
+        return np.where(np.arange(len(bars)) >= 1000, 1.0, 0.0)
+
+    found = audit(flat, SingleRule(late, "late"), LOW, ledger)
+    assert isinstance(found, NoVerdict)
+    assert found.reason is Reason.NOTHING_TO_JUDGE
 
 
 def test_the_final_period_is_new_only_once(ledger: Ledger) -> None:
@@ -245,16 +346,67 @@ def test_the_final_period_is_new_only_once(ledger: Ledger) -> None:
         judgement(audit(start(whole, 1501), rule, LOW, ledger, final=whole)) for _ in range(2)
     )
     assert (first.final_openings_before, second.final_openings_before) == (0, 1)
+    assert (first.final_known, second.final_known) == (0, 1)
     assert first.final_opened is not None
     assert first.trials == second.trials == 1, "opening it is no new trial"
-    p = [next(m.value for m in f.methods if m.name is MethodName.NEW_DATA) for f in (first, second)]
-    assert p[1] == pytest.approx(min(1, 2 * p[0]))
+    assert values(first)[MethodName.NEW_DATA] < 0.05
+    # The variant showed it when the bars were new, and nothing is computed a second time.
+    assert values(second)[MethodName.NEW_DATA] == values(first)[MethodName.NEW_DATA]
     assert "They were not new" in second.steps[-1].says
-    # A reader that comes later sees it as well.
-    assert (
-        Ledger(ledger.path).open_final(market="m", market_key="k", strategy="s", variant=0).earlier
-        == 2
-    )
+    # Another variant cannot show anything with them, however good it is.
+    other = judgement(audit(start(whole, 1501), Momentum((6,)), LOW, ledger, final=whole))
+    assert values(other)[MethodName.NEW_DATA] == 1
+    assert other.conclusion is Conclusion.LUCK
+    assert len(Ledger(ledger.path).openings) == 3
+
+
+def test_what_was_searched_is_not_new(ledger: Ledger) -> None:
+    whole = world(sharpe=3, bars=2001)
+    renamed = dataclasses.replace(whole, name="another name", bars=whole.bars[300:], truth=None)
+    assert judgement(audit(renamed, Momentum((5,)), LOW, ledger)).final_opened is None
+    found = judgement(audit(start(whole, 1501), Momentum((5,)), LOW, ledger, final=whole))
+    assert found.final_known == 1
+    assert found.conclusion is Conclusion.LUCK
+    assert values(found)[MethodName.NEW_DATA] == 1
+
+
+def test_a_bad_end_is_not_forgotten(ledger: Ledger) -> None:
+    whole = world(sharpe=3, bars=2001)
+    turned = np.concatenate([whole.bars.close[:1501], world(seed=5, bars=500).bars.close])
+    turned[1501:] *= turned[1500] / turned[1501]
+    whole = dataclasses.replace(whole, bars=Bars.from_closes(whole.bars.time, turned), truth=None)
+    searched, rule = start(whole, 1501), Momentum((5,))
+    assert judgement(audit(searched, rule, LOW, ledger)).conclusion is Conclusion.NOT_LUCK_ALONE
+    bad = judgement(audit(searched, rule, LOW, ledger, final=whole))
+    assert values(bad)[MethodName.NEW_DATA] > 0.05
+    # Leaving it out does not help, neither for this variant nor for the next one.
+    for later in (rule, Momentum((4,))):
+        again = judgement(audit(searched, later, LOW, ledger))
+        assert values(again)[MethodName.NEW_DATA] >= values(bad)[MethodName.NEW_DATA]
+        assert again.conclusion is Conclusion.LUCK
+        assert again.final_opened == bad.final_opened
+        assert again.steps[-1].after is None
+        assert Judgement.model_validate_json(again.model_dump_json()) == again
+
+
+def test_the_opening_comes_before_the_first_look(ledger: Ledger) -> None:
+    whole = world(sharpe=3, bars=2001)
+    openings = []
+
+    def curious(bars: Bars) -> Floats:
+        if len(bars) > 1501:
+            openings.append(len(Ledger(ledger.path).openings))
+            raise RuntimeError("I have seen it")
+        found: Floats = Momentum((5,)).signals(bars, 0, 1)[0]
+        return found
+
+    rule = SingleRule(curious, "curious")
+    with pytest.raises(RuntimeError):
+        audit(start(whole, 1501), rule, LOW, ledger, final=whole)
+    assert openings == [1]
+    found = judgement(audit(start(whole, 1501), rule, LOW, ledger))
+    assert found.conclusion is Conclusion.LUCK
+    assert values(found)[MethodName.NEW_DATA] == 1
 
 
 def test_the_final_period_must_continue_the_search(ledger: Ledger) -> None:
@@ -265,7 +417,7 @@ def test_the_final_period_must_continue_the_search(ledger: Ledger) -> None:
     assert ledger.trials() == 0
 
 
-def test_the_final_period_of_something_else_is_refused(ledger: Ledger) -> None:
+def test_the_final_period_of_something_else_is_refused(ledger: Ledger, tmp_path: Path) -> None:
     whole = world(bars=2001)
     results, free, report = parts(start(whole, 1501), ledger)
     evidence = Evidence(results, free, report, ledger)
@@ -280,20 +432,45 @@ def test_the_final_period_of_something_else_is_refused(ledger: Ledger) -> None:
     ):
         with pytest.raises(ValueError, match="belongs to another"):
             judge(evidence, wrong)
+    other = Ledger.new(tmp_path / "other.ledger")
+    with pytest.raises(ValueError, match="in another study"):
+        judge(evidence, open_final_period(whole, 1501, rule, chosen, LOW, other))
+    with pytest.raises(ValueError, match="needs 100"):
+        open_final_period(start(whole, 1503), 1501, rule, chosen, LOW, other)
+    assert len(other.openings) == 1
 
 
-def test_a_leak_that_only_the_final_bars_show(ledger: Ledger) -> None:
+def test_the_final_period_shows_no_later_bars_to_the_strategy(ledger: Ledger) -> None:
+    """A rule that is honest during the search and looks ahead as soon as there are more bars."""
     whole = world(bars=2001)
 
     def waits(bars: Bars) -> Floats:
-        result = np.sign(bars.close - bars.open)
+        result: Floats = Momentum((5,)).signals(bars, 0, 1)[0].copy()
         if len(bars) > 1501:
-            result[1000] = -result[1000] or 1.0
+            result[1500:-1] = np.sign(np.diff(bars.close))[1500:]
         return result
 
-    found = audit(start(whole, 1501), SingleRule(waits, "x"), LOW, ledger, final=whole)
-    assert isinstance(found, NoVerdict)
-    assert found.reason is Reason.LEAK
+    rule = SingleRule(waits, "waits")
+    found = open_final_period(whole, 1501, rule, 0, LOW, ledger)
+    honest = open_final_period(whole, 1501, Momentum((5,)), 0, LOW, ledger)
+    np.testing.assert_array_equal(found.returns, honest.returns)
+    everything = backtest(whole, rule, LOW, ledger, keep_returns=True)
+    assert everything.returns is not None
+    assert everything.returns[0, 1500:].mean() > 5 * abs(found.returns.mean())
+
+
+def test_a_variant_must_be_the_same_alone(ledger: Ledger) -> None:
+    class Moody:
+        name, variants = "moody", 2
+
+        def signals(self, bars: Bars, first: int, last: int) -> Floats:
+            both = Momentum((2, 5)).signals(bars, first, last)
+            return both if last - first == 2 else -both
+
+    whole = world(bars=2001)
+    with pytest.raises(StrategyError, match="alone"):
+        open_final_period(whole, 1501, Moody(), 1, LOW, ledger)
+    assert not ledger.openings
 
 
 def test_disagreement_is_shown(ledger: Ledger) -> None:

@@ -21,8 +21,9 @@ import numpy as np
 from fluke.compiled import Flags, Floats, Ints, parallel_kernel, prange, thread_limit
 from fluke.data.bars import Bars, Market
 from fluke.engine.costs import CostModel
+from fluke.honesty.dependence import GROUPS
 from fluke.honesty.identity import strategy_key
-from fluke.honesty.ledger import Entry, Ledger, Opening
+from fluke.honesty.ledger import Entry, Ledger
 
 BLOCK_BYTES: Final = 64_000_000
 """Signals that are in memory at the same time."""
@@ -145,7 +146,7 @@ class Results:
     costs: CostModel
     """The costs that were charged. If `costs.is_free`, say so next to every figure."""
     entry: Entry
-    """The last entry of these variants in the ledger."""
+    """The entry with what these variants reached. No other ledger has the same."""
     trials: int
     """Different variants that the study had tested when this result was made, all markets
     together. The best of many looks good by chance alone."""
@@ -156,19 +157,6 @@ class Results:
     """Always long, with the same costs. One value in each field. A yardstick and not a trial."""
     returns: Floats | None
     """What each variant earned in each bar after costs, one row for each, if it was asked for."""
-
-
-@dataclass(frozen=True, eq=False)
-class FinalResults:
-    """What one variant earned in the period that was kept back until the end."""
-
-    returns: Floats
-    opening: Opening
-    strategy_key: str
-    known_key: str
-    """Checksum of the bars before the period."""
-    variant: int
-    costs: CostModel
 
 
 def backtest(
@@ -194,16 +182,17 @@ def backtest(
     returns, rates = bars.returns(), costs.rates(bars.close)
     if keep_returns and 8 * count * len(returns) > KEPT_BYTES:
         raise ValueError(f"The returns of so many variants need more than {KEPT_BYTES:,} bytes")
-    identity = strategy_key(strategy)
+    identity, marks = strategy_key(strategy), bars.marks()
     with thread_limit(threads):
         hold = _measured(np.ones((1, len(bars))), returns, rates, market.bars_per_year)[0]
         parts = []
         kept = []
+        rows = []
         keys: list[bytes] = []
         for first, last in blocks(count, len(bars)):
             signals = checked_signals(strategy, bars, first, last)
             new = checksums(signals)
-            entry = ledger.record(
+            ledger.record(
                 market=market.name,
                 market_key=key,
                 strategy=strategy.name,
@@ -211,13 +200,22 @@ def backtest(
                 costs=costs.model_dump_json(),
                 bars_per_year=market.bars_per_year,
                 trials=new,
+                marks=marks,
             )
             keys += new
-            metrics, net = _measured(
+            metrics, net, measures = _measured(
                 signals, returns, rates, market.bars_per_year, keep=keep_returns
             )
             parts.append(metrics)
             kept.append(net)
+            rows.append(measures)
+        entry = ledger.measure(
+            market=market.name,
+            market_key=key,
+            costs=costs.model_dump_json(),
+            trials=keys,
+            rows=np.concatenate(rows),
+        )
     trials, trials_in_market = ledger.counts(key)
     return Results(
         market=market.name,
@@ -240,39 +238,6 @@ def backtest(
         ),
         buy_and_hold=hold,
         returns=np.concatenate(kept) if keep_returns else None,
-    )
-
-
-def open_final_period(
-    market: Market, known: int, strategy: Strategy, variant: int, costs: CostModel, ledger: Ledger
-) -> FinalResults:
-    """Measure one variant after the first `known` bars, and note in the ledger that it was done.
-
-    The entry is written before anything is computed. The variant was chosen without these bars, so
-    this is no new trial.
-    """
-    if type(ledger) is not Ledger:
-        raise TypeError("There are no results without a ledger")
-    if not 2 <= known < len(market.bars) or not 0 <= variant < strategy.variants:
-        raise ValueError("The final period needs bars after the known ones, and a variant")
-    key = strategy_key(strategy)
-    opening = ledger.open_final(
-        market=market.name,
-        market_key=market.bars.fingerprint(),
-        strategy=strategy.name,
-        variant=variant,
-    )
-    signals = checked_signals(strategy, market.bars, variant, variant + 1)
-    rates = costs.rates(market.bars.close)
-    _, net = _measured(signals, market.bars.returns(), rates, market.bars_per_year, keep=True)
-    # Return i goes from close i to the next one, so this is the first that was not known.
-    return FinalResults(
-        returns=net[0, known - 1 :].copy(),
-        opening=opening,
-        strategy_key=key,
-        known_key=market.bars[:known].fingerprint(),
-        variant=variant,
-        costs=costs,
     )
 
 
@@ -349,12 +314,20 @@ def checksums(signals: Floats) -> list[bytes]:
         return list(pool.map(checksum, signals))
 
 
+def net_returns(signals: Floats, returns: Floats, rates: Floats) -> Floats:
+    """What one row of signals earns in each bar after costs."""
+    net = np.zeros((1, len(returns)))
+    _run(signals[None, :], returns, rates, net)
+    return net.ravel()
+
+
 def _measured(
     signals: Floats, returns: Floats, rates: Floats, bars_per_year: float, *, keep: bool = False
-) -> tuple[Metrics, Floats]:
+) -> tuple[Metrics, Floats, Floats]:
+    """The metrics, the returns if they are kept, and the numbers for the ledger."""
     net = np.zeros((len(signals), len(returns)) if keep else (0, 0))
     sums = _run(signals, returns, rates, net)
-    growth, mean, squares, drawdown, turnover, exposure, costs, ruined = sums.T
+    growth, mean, squares, drawdown, turnover, exposure, costs, ruined = sums[:, :8].T
     n = len(returns)
     # Of one bar alone the spread is unknown, and there is no Sharpe ratio.
     deviation = np.sqrt(squares / (n - 1)) if n > 1 else np.full(len(sums), np.nan)
@@ -371,7 +344,7 @@ def _measured(
         costs=costs.copy(),
         ruined=ruined > 0,
     )
-    return metrics, net
+    return metrics, net, np.column_stack([sums[:, 8:], np.where(varies, deviation, 0.0)])
 
 
 @parallel_kernel
@@ -381,7 +354,8 @@ def _run(signals: Floats, returns: Floats, rates: Floats, kept: Floats) -> Float
     The return of each bar is written into `kept`, unless it is empty.
     """
     variants = signals.shape[0]
-    sums = np.zeros((variants, 8))
+    bars = len(returns)
+    sums = np.zeros((variants, 8 + GROUPS))
     for v in prange(variants):
         growth, mean, squares = 0.0, 0.0, 0.0
         # Logarithm of the capital divided by its peak so far, and the lowest such value.
@@ -389,7 +363,13 @@ def _run(signals: Floats, returns: Floats, rates: Floats, kept: Floats) -> Float
         turnover, exposure, costs = 0.0, 0.0, 0.0
         position = 0.0
         ruined = False
-        for t in range(len(returns)):
+        # Sums of neighbouring returns. Group g ends before bar (g + 1) * bars // GROUPS.
+        group, end, part = 0, bars // GROUPS, 0.0
+        for t in range(bars):
+            while t == end:
+                sums[v, 8 + group] = part
+                group, part = group + 1, 0.0
+                end = (group + 1) * bars // GROUPS
             # The signal of bar t is held while the price goes from close t to close t + 1.
             wanted = signals[v, t]
             net = 0.0
@@ -410,9 +390,11 @@ def _run(signals: Floats, returns: Floats, rates: Floats, kept: Floats) -> Float
                 deepest = min(deepest, level)
             if kept.shape[0]:
                 kept[v, t] = net
+            part += net
             away = net - mean
             mean += away / (t + 1)
             squares += away * (net - mean)
+        sums[v, 7 + GROUPS] = part
         sums[v, 0] = growth
         sums[v, 1] = mean
         sums[v, 2] = squares

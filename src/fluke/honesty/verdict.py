@@ -17,24 +17,17 @@ from typing import Final, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
-from fluke.compiled import Floats
+from fluke.compiled import Floats, Ints
 from fluke.data.bars import Bars, Market
 from fluke.engine.costs import CostModel
-from fluke.engine.run import (
-    Audit,
-    FinalResults,
-    Results,
-    Strategy,
-    backtest,
-    checked_signals,
-    open_final_period,
-)
+from fluke.engine.run import Audit, Results, Strategy, backtest, checked_signals
+from fluke.honesty.dependence import GROUPS, group_count, group_sums
+from fluke.honesty.final import MIN_FINAL_RETURNS, FinalResults, check_final, open_final_period
 from fluke.honesty.leakage import LeakReport, Outcome, copies, look_for_leaks
-from fluke.honesty.ledger import Ledger
+from fluke.honesty.ledger import Ledger, Measured
 from fluke.honesty.overfitting import BLOCKS, MIN_VARIANTS, overfitting_probability
 from fluke.honesty.reality import reality_check
 from fluke.honesty.sharpe import (
-    NORMAL,
     Record,
     average_correlation,
     effective_trials,
@@ -49,7 +42,6 @@ INTERVAL: Final = 0.90
 """Share of the cases in which the stated interval should hold the true value."""
 MIN_RETURNS: Final = 500
 """The shortest series for which the error rate was measured."""
-MIN_FINAL_RETURNS: Final = 100
 MAX_POINT_IN_TIME: Final = 5000
 """Bars up to which a leaking strategy is computed anew at every bar."""
 
@@ -64,7 +56,7 @@ class Reason(StrEnum):
     NO_COSTS = "without costs"
     NOT_IN_LEDGER = "trials are missing in the ledger"
     TOO_SHORT = "too few bars"
-    NOTHING_TO_JUDGE = "no variant ever had a result"
+    NOTHING_TO_JUDGE = "there is no result that could be judged"
 
 
 class RefusedError(ValueError):
@@ -117,10 +109,16 @@ class Evidence:
             free.trial_keys,
         ):
             raise ValueError("The results for comparison must be the same trials without costs")
-        if type(self.ledger) is not Ledger or not self.ledger.knows(
-            results.market_key, results.trial_keys
+        if (
+            type(self.ledger) is not Ledger
+            or not self.ledger.knows(results.market_key, results.trial_keys)
+            or not (self.ledger.holds(results.entry) and self.ledger.holds(free.entry))
         ):
-            raise RefusedError(Reason.NOT_IN_LEDGER, "the ledger of the study does not have them")
+            raise RefusedError(Reason.NOT_IN_LEDGER, "the ledger of the study did not make them")
+        self._can_be_judged()
+
+    def _can_be_judged(self) -> None:
+        results, free = self.results, self.free
         if results.returns is None or free.returns is None:
             raise ValueError("The results must have been made with keep_returns=True")
         if results.bars < MIN_RETURNS:
@@ -129,6 +127,20 @@ class Evidence:
             )
         if np.isnan(sharpe_ratios(results.returns)).all():
             raise RefusedError(Reason.NOTHING_TO_JUDGE, "the returns of all variants are constant")
+        if not results.metrics.costs[self.chosen] > 0:
+            # Slippage follows the moves before a trade, and before the first one there are none.
+            raise RefusedError(Reason.NO_COSTS, "the best variant paid nothing for its trades")
+        if np.isnan(sharpe_ratios(free.returns[self.chosen : self.chosen + 1])[0]):
+            raise RefusedError(
+                Reason.NOTHING_TO_JUDGE,
+                "without costs the returns of the best variant are constant",
+            )
+
+    @property
+    def chosen(self) -> int:
+        """The variant with the highest Sharpe ratio after costs."""
+        assert self.results.returns is not None  # noqa: S101
+        return int(np.nanargmax(sharpe_ratios(self.results.returns)))
 
 
 class Estimate(BaseModel):
@@ -215,8 +227,12 @@ class Judgement(BaseModel):
     effective_trials: float
     """How many independent trials they are worth."""
     final_opened: datetime | None = None
+    """When the study last opened a final period. None if it never did."""
     final_openings_before: int | None = None
-    """If this is not 0, the final period was not new any more."""
+    """How many final periods the study had opened before this one."""
+    final_known: float | None = None
+    """Share of the final bars that the study had used before. If there are more than a few, the
+    period was not new."""
 
 
 class NoVerdict(BaseModel):
@@ -254,38 +270,117 @@ class LuckTests:
         return self.deflated <= LEVEL and self.reality <= LEVEL
 
 
+@dataclass(frozen=True, eq=False)
+class Trials:
+    """All that a study tried, as far as the tests need it."""
+
+    sums: Floats
+    """One row for each variant in the same market: its returns in groups of neighbours."""
+    ratios: Floats
+    """Their Sharpe ratios per bar, NaN for variants that did nothing."""
+    chosen: int
+    others: float = 0.0
+    """How many independent trials everything else is worth: other rules, and other markets."""
+    chances: int = 1
+    """The number of markets, and of trials without results. Each is one more chance to be lucky."""
+
+
+def _alone(returns: Floats) -> Trials:
+    ratios = sharpe_ratios(returns)
+    return Trials(group_sums(returns), ratios, int(np.nanargmax(ratios)))
+
+
 def luck_tests(
-    returns: Floats, seed: int, *, share: float = 1.0, threads: int | None = None
+    returns: Floats, seed: int, *, study: Trials | None = None, threads: int | None = None
 ) -> LuckTests:
     """Test the best variant. There is one row for each, and at least one has to vary.
 
-    `share` says how much of the trials of the study these are. All others count as well, but
-    nothing is known about them.
+    `study` has everything that was tried, these variants included. Without it they are all.
     """
-    if not 0 < share <= 1:
-        raise ValueError("The share of the trials lies above 0 and is at most 1")
-    ratios = sharpe_ratios(returns)
-    varying = ~np.isnan(ratios)
-    chosen = int(np.nanargmax(ratios))
+    trials = _alone(returns) if study is None else study
+    chosen = int(np.nanargmax(sharpe_ratios(returns)))
     best = record(returns[chosen])
-    moving = returns[varying]
-    count = effective_trials(len(returns), average_correlation(moving)) / share
-    deviation = float(np.std(ratios[varying], ddof=1)) if len(moving) > 1 else 0.0
-    if share < 1:
-        # Of the others only the number is known, so they get at least the spread of pure luck.
+    count, deviation = _worth(group_sums(returns), sharpe_ratios(returns))
+    if trials.others:
+        # Other rules may differ from these by their costs or their skill, which is no luck. So
+        # only their number is used, and the spread is at least the one of pure luck.
+        count += trials.others
         deviation = max(deviation, 1 / math.sqrt(best.bars - 1))
     luck = expected_maximum(count, deviation)
-    enough = len(returns) >= MIN_VARIANTS and returns.shape[1] >= 2 * BLOCKS
+    # Copies would change the ranks without saying anything new.
+    different = returns[_distinct(group_sums(returns))]
+    enough = len(different) >= MIN_VARIANTS and returns.shape[1] >= 2 * BLOCKS
+    varies = ~np.isnan(trials.ratios)
+    place = int(np.count_nonzero(varies[: trials.chosen]))
+    groups = group_count(returns[chosen])
+    reality = reality_check(trials.sums[varies], place, groups, seed, threads=threads)
     return LuckTests(
         variant=chosen,
         record=best,
         effective_trials=count,
         expected_maximum=luck,
         deflated=1 - best.probability_above(luck),
-        # A family with this share of all trials gets this share of the level.
-        reality=min(1.0, reality_check(moving, seed, threads=threads) / share),
-        overfitting=overfitting_probability(returns) if enough else None,
+        reality=min(1.0, reality * trials.chances),
+        overfitting=overfitting_probability(different) if enough else None,
     )
+
+
+def _worth(sums: Floats, ratios: Floats) -> tuple[float, float]:
+    """How many independent trials these are worth, and how much their Sharpe ratios differ."""
+    places = _distinct(sums)
+    kept, their = sums[places], ratios[places]
+    varies = ~np.isnan(their) & (np.ptp(kept, axis=1) > 0)
+    if not varies.any():
+        return float(len(places)), 0.0
+    count = effective_trials(len(places), average_correlation(kept[varies]))
+    return count, float(np.std(their[varies], ddof=1)) if varies.sum() > 1 else 0.0
+
+
+def _distinct(sums: Floats) -> Ints:
+    """The first of all variants that are the same, in the order in which they came.
+
+    The same position in another size is the same, and so are all that never did anything.
+    """
+    size = np.sqrt(np.sum(sums**2, axis=1, keepdims=True))
+    direction = np.divide(sums, size, out=np.zeros_like(sums), where=size > 0)
+    # Copies lie next to each other in the order along any line.
+    line = np.random.default_rng(0).standard_normal(GROUPS)
+    order = np.argsort(np.round(direction @ line, 5), kind="stable")
+    first = np.ones(len(order), dtype=np.bool_)
+    for step in (1, 2, 3):
+        away = np.abs(direction[order[step:]] - direction[order[:-step]])
+        first[step:] &= away.max(axis=1, initial=0.0) > 1e-5
+    return np.sort(order[first])
+
+
+def _study(evidence: Evidence, chosen: int) -> Trials:
+    """Everything that the ledger knows, seen from the chosen variant."""
+    results = evidence.results
+    measured = evidence.ledger.measured(results.costs.model_dump_json())
+    own = measured.pop(results.market_key)
+    ratios = _ratios(own, results.bars)
+    shown = set(results.trial_keys)
+    rest = np.array([key not in shown for key in own.keys])
+    others = [_worth(other.sums, _ratios(other, 1))[0] for other in measured.values()]
+    beside = _worth(own.sums[rest], ratios[rest])[0]
+    missing = own.missing + sum(other.missing for other in measured.values())
+    return Trials(
+        sums=own.sums,
+        ratios=ratios,
+        chosen=own.keys.index(results.trial_keys[chosen]),
+        others=beside + sum(others) + missing,
+        chances=1 + len(others) + missing,
+    )
+
+
+def _ratios(measured: Measured, bars: int) -> Floats:
+    ratios: Floats = np.divide(
+        measured.sums.sum(axis=1) / bars,
+        measured.deviations,
+        out=np.full(len(measured.sums), np.nan),
+        where=measured.deviations > 0,
+    )
+    return ratios
 
 
 def judge(
@@ -300,8 +395,8 @@ def judge(
     assert results.returns is not None  # noqa: S101 - Evidence has checked it
     assert free.returns is not None  # noqa: S101
     trials = evidence.ledger.trials()
-    share = min(1.0, len(set(results.trial_keys)) / trials)
-    tests = luck_tests(results.returns, seed, share=share, threads=threads)
+    chosen = evidence.chosen
+    tests = luck_tests(results.returns, seed, study=_study(evidence, chosen), threads=threads)
     year = results.bars_per_year
     methods = [
         _method(MethodName.REALITY_CHECK, tests.reality, decides=True),
@@ -336,19 +431,44 @@ def judge(
             f"ones, shows a Sharpe ratio of about {luck:.2f} by luck alone.",
         ),
     ]
+    openings = evidence.ledger.openings
     if final is not None:
-        belongs = (final.strategy_key, final.known_key, final.variant, final.costs)
-        if belongs != (results.strategy_key, results.market_key, tests.variant, results.costs):
+        belongs = (final.strategy_key, final.known_key, final.trial, final.costs)
+        if belongs != (
+            results.strategy_key,
+            results.market_key,
+            results.trial_keys[chosen],
+            results.costs,
+        ):
             raise ValueError("The final period belongs to another variant, market or cost model")
-        later = record(final.returns)
-        # Whoever looks several times has several chances.
-        value = min(1.0, (1 - later.probability_above(0)) * (final.opening.earlier + 1))
-        methods.append(_method(MethodName.NEW_DATA, value, decides=True))
-        reached = _estimate(later, year)
-        says = f"In {later.bars} new bars the variant reached {reached.value:.2f}."
+        if not evidence.ledger.holds(final.opening.entry):
+            raise ValueError("The final period was opened in another study")
+        if len(final.returns) < MIN_FINAL_RETURNS:
+            raise ValueError(f"The final period needs at least {MIN_FINAL_RETURNS} returns")
+        value, reached, says = final.value, None, "The variant did nothing in the final period."
+        if not np.isnan(sharpe_ratios(final.returns[None, :])[0]):
+            reached = _estimate(record(final.returns), year)
+            says = f"In {len(final.returns)} new bars the variant reached {reached.value:.2f}."
         if final.opening.earlier:
-            says += f" They were not new: they had been opened {final.opening.earlier} times."
+            says += f" The study had opened a final period {final.opening.earlier} times before."
+        if not final.opening.is_new:
+            says += (
+                f" They were not new: the study had used {final.opening.known:.0%} of them before, "
+                "so they say nothing."
+            )
+            value = _earlier(evidence, chosen)
+        methods.append(_method(MethodName.NEW_DATA, value, decides=True))
         steps.append(Step(name=StepName.NEW_DATA, before=left, after=reached, says=says))
+    elif openings:
+        # Whoever has looked at the final period cannot go on as if there had been none.
+        value = _earlier(evidence, chosen)
+        methods.append(_method(MethodName.NEW_DATA, value, decides=True))
+        says = f"The study opened its final period on {openings[-1]:%Y-%m-%d}. " + (
+            f"What this variant reached there still counts, with a p-value of {value:.3g}."
+            if value < 1
+            else "This variant has shown nothing in new bars, so it needs others."
+        )
+        steps.append(Step(name=StepName.NEW_DATA, before=left, after=None, says=says))
     against = [method.against_luck for method in methods]
     decided = all(method.against_luck for method in methods if method.decides)
     return Judgement(
@@ -363,9 +483,17 @@ def judge(
         costs=results.costs,
         trials=trials,
         effective_trials=tests.effective_trials,
-        final_opened=None if final is None else final.opening.opened,
+        final_opened=openings[-1] if openings else None,
         final_openings_before=None if final is None else final.opening.earlier,
+        final_known=None if final is None else final.opening.known,
     )
+
+
+def _earlier(evidence: Evidence, chosen: int) -> float:
+    """The worst that this variant reached in final periods that were new, or 1 without any."""
+    results = evidence.results
+    outcomes = evidence.ledger.outcomes(results.market_key, results.trial_keys[chosen])
+    return max((outcome.value for outcome in outcomes), default=1.0)
 
 
 def audit(
@@ -404,21 +532,7 @@ def audit(
         return NoVerdict(reason=refused.reason, detail=refused.detail, steps=steps)
     opened = None
     if final is not None:
-        assert results.returns is not None  # noqa: S101
-        chosen = int(np.nanargmax(sharpe_ratios(results.returns)))
-        known = len(market.bars)
-        # One more test for look-ahead: the later bars must not change the signals before them.
-        before = checked_signals(strategy, market.bars, chosen, chosen + 1)
-        after = checked_signals(strategy, final.bars, chosen, chosen + 1)[:, :known]
-        if np.abs(after - before).max() > 1e-9:
-            return NoVerdict(
-                reason=Reason.LEAK, detail="signals changed when the final bars were added"
-            )
-        opened = open_final_period(final, known, strategy, chosen, costs, ledger)
-        if np.isnan(sharpe_ratios(opened.returns[None, :])[0]):
-            return NoVerdict(
-                reason=Reason.NOTHING_TO_JUDGE, detail="the variant did nothing in the new bars"
-            )
+        opened = open_final_period(final, len(market.bars), new(), evidence.chosen, costs, ledger)
     return judge(evidence, opened, seed=seed, threads=threads)
 
 
@@ -480,8 +594,7 @@ def _without_the_future(
 
 def _check_final(market: Market, final: Market) -> None:
     known = len(market.bars)
-    if len(final.bars) - known < MIN_FINAL_RETURNS:
-        raise ValueError(f"The final period needs at least {MIN_FINAL_RETURNS} new bars")
+    check_final(known, final)
     if final.bars[:known].fingerprint() != market.bars.fingerprint():
         raise ValueError("The final market must start with exactly the bars of the search")
 
@@ -494,7 +607,7 @@ def _method(name: MethodName, value: float, *, decides: bool) -> Method:
 
 def _estimate(ratio: Record, bars_per_year: float, less: float = 0.0) -> Estimate:
     """Per year, after something was taken off."""
-    reach = NORMAL.inv_cdf((1 + INTERVAL) / 2) * ratio.error
+    reach = ratio.reach(INTERVAL)
     year = math.sqrt(bars_per_year)
     value = ratio.sharpe - less
     return Estimate(value=value * year, low=(value - reach) * year, high=(value + reach) * year)

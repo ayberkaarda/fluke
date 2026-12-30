@@ -6,23 +6,19 @@
 from fluke.engine.costs import CostModel
 from fluke.engine.run import (
     Audit,
-    FinalResults,
     Metrics,
     Results,
     Strategy,
     StrategyError,
     backtest,
-    open_final_period,
 )
 
 __all__ = [
     "Audit",
     "CostModel",
-    "FinalResults",
     "Metrics",
     "Results",
     "Strategy",
     "StrategyError",
     "backtest",
-    "open_final_period",
 ]
