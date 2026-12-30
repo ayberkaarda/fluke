@@ -68,16 +68,29 @@ test("a missing forecast is said, and the other places go on", async ({ page }) 
   await check(page);
 });
 
+test("a forecast that was read outlives a new start of the worker", async ({ page }) => {
+  await page.goto("./standin.html?broken=audit#forecast");
+  await expect(heading(page)).toContainText("How far");
+  await page.getByRole("link", { name: "Build your own" }).click();
+  await page.locator(".beside .main").click();
+  await page.locator(".rail button").nth(4).click();
+  await page.getByRole("button", { name: "Calculate again" }).click();
+  await page.getByRole("link", { name: "Forecast" }).click();
+  await expect(heading(page)).toContainText("How far");
+  const asked = await page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+  expect(asked.filter((one) => one === "forecast")).toHaveLength(1);
+});
+
 test("the headlines of the forecast follow its numbers", async ({ page }) => {
   await page.goto("./standin.html#forecast");
   await expect(heading(page)).toHaveText("How far: yes. Which way: rarely.");
   await expect(page.locator(".low")).toContainText("Over all weeks, yes.");
-  await expect(page.locator(".low")).toContainText("Silence makes it better");
+  await expect(page.locator(".low")).toContainText("With an opinion it was right more often");
   await page.goto("./standin.html?forecast=weak#forecast");
-  await expect(heading(page)).toHaveText("How far: less sure than it says. Which way: no better than a coin.");
-  await expect(page.locator(".facts")).toContainText("no more than a coin may get by luck");
+  await expect(heading(page)).toHaveText("How far: less sure than it says. Which way: no clear advantage over a coin.");
+  await expect(page.locator(".facts")).toContainText("not clearly more than half");
   await expect(page.locator(".low")).toContainText("the model promised too much");
-  await expect(page.locator(".low")).toContainText("Silence does not clearly help");
+  await expect(page.locator(".low")).toContainText("With an opinion: no clear difference");
   await check(page);
 });
 
@@ -95,6 +108,27 @@ test("own prices are read, kept closed and built on", async ({ page }) => {
   await expect(page.locator(".tally .n b")).toHaveText("1");
   await page.getByRole("button", { name: "Use the made-up market" }).click();
   await expect(page.locator(".strip")).toContainText("made up");
+});
+
+test("the same prices keep their tries under another name", async ({ page }) => {
+  await page.goto("./standin.html#prices");
+  await choose(page, "one.csv", days(2000));
+  await page.getByRole("link", { name: "Build a rule on them" }).click();
+  await page.getByRole("button", { name: "Momentum" }).click();
+  await page.getByRole("button", { name: "Try 20 more at random" }).click();
+  await expect(page.locator(".tally .n b")).toHaveText("21");
+  for (const [name, count, tries] of [
+    ["other.csv", 1500, "0"],
+    ["renamed.csv", 2000, "21"],
+  ] as const) {
+    await page.getByRole("link", { name: "Your prices" }).click();
+    await page.getByRole("button", { name: "Another file" }).click();
+    await choose(page, name, days(count));
+    await expect(card(page)).toContainText(name);
+    await page.getByRole("link", { name: "Build a rule on them" }).click();
+    if (tries === "0") await expect(heading(page)).toHaveText("No rule yet.");
+    else await expect(page.locator(".tally .n b")).toHaveText(tries);
+  }
 });
 
 test("few prices are taken without new data and without a verdict", async ({ page }) => {

@@ -51,11 +51,12 @@ test("the first rule loses at every step and ends as luck", async ({ page }) => 
   expect(said[0]?.slice(0, -1)).toEqual(said[1]?.slice(0, -1));
   expect(said[0]?.at(-1)).not.toBe(said[1]?.at(-1));
   await page.getByRole("button", { name: "Go on without the future" }).click();
-  for (const [i, name] of ["Next correction", "Next correction", "Next correction", "Show the verdict"].entries()) {
+  for (const [i, name] of ["Next correction", "Next correction", "Open the new data", "Show the verdict"].entries()) {
     await page.getByRole("button", { name }).click();
     await expect(steps(page).nth(i + 1)).toHaveAttribute("aria-current", "step", LONG);
   }
   await expect(heading(page)).toHaveText("Consistent with luck.");
+  await expect(page.locator(".deciders dt")).toHaveText(["Reality check", "Deflated Sharpe ratio", "New data"]);
   // The pile of luck and the reality check are two numbers, each with its own name.
   await page.getByText("The numbers behind it").click();
   await expect(page.getByRole("row", { name: /^Reality check/ })).toBeVisible();
@@ -124,9 +125,39 @@ test("own prices lead from a file to a verdict", async ({ page }) => {
   await expect(steps(page).nth(4)).toHaveAttribute("aria-current", "step", LONG);
   await expect(steps(page).nth(4)).toContainText(/luck|disagree/);
   await expect(steps(page).nth(3)).toContainText("\u2192");
+  // After more tries the same new data prove nothing new, also when the file comes again under another name.
+  await page.getByRole("link", { name: "Your prices" }).click();
+  await page.getByRole("button", { name: "Another file" }).click();
+  await page.locator("input[type=file]").setInputFiles({ name: "renamed.csv", mimeType: "text/csv", buffer: prices(2000) });
+  await expect(page.locator(".holder")).toContainText("renamed.csv", LONG);
+  await page.getByRole("link", { name: "Build a rule on them" }).click();
+  await steps(page).nth(0).click();
+  await page.getByRole("button", { name: "Try 20 more at random" }).click(LONG);
+  await expect(page.locator(".tally .n b")).toHaveText("41", LONG);
+  await steps(page).nth(0).click();
+  await expect(steps(page).nth(0)).toHaveAttribute("aria-current", "step", LONG);
+  await steps(page).nth(3).click();
+  await expect(page.getByText("These new data had been opened before.")).toBeVisible(LONG);
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("prices by the hour are counted in bars and dated with their hour", async ({ page }) => {
+  await page.goto("./#prices");
+  let price = 100;
+  const lines = Array.from({ length: 900 }, (_, i) => {
+    price *= 1 + Math.sin(i * 12.9898) * 0.01;
+    return `${new Date(Date.UTC(2020, 0, 1, i)).toISOString().slice(0, 19)}Z,${price.toFixed(4)}`;
+  });
+  await choose(page, Buffer.from(["date,close", ...lines].join("\n")));
+  await expect(page.locator(".holder")).toContainText("900 bars are ready", LONG);
+  await expect(page.locator(".holder")).toContainText("1 January 2020, 00:00 UTC");
+  await page.getByRole("link", { name: "Build a rule on them" }).click();
+  await page.getByRole("button", { name: "Momentum" }).click();
+  await expect(page.locator(".set")).toContainText(/\d+ bars/, LONG);
+  await expect(page.locator(".set")).toContainText("Let it see the next price");
+  await expect(page.locator("main")).not.toContainText(/\d days/);
 });
 
 test("a bad file is refused with its lines, and the next one is read", async ({ page }) => {

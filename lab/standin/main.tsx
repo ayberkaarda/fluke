@@ -22,7 +22,26 @@ let started = 0;
 /** After "Calculate again" the stand-in behaves, so that the way out of the error can be tested. */
 function connect(): Engine {
   started += 1;
-  return standin(started === 1 ? how : {});
+  return listen(standin(started === 1 ? how : {}));
+}
+
+/** The questions of the page, for the tests: `window.asked`. An opening has its own name. */
+const asked: string[] = [];
+Object.assign(window, { asked });
+function listen(engine: Engine): Engine {
+  return new Proxy(engine, {
+    get(target, name: keyof Engine) {
+      // A promise asks for `then`, which no engine has.
+      if (!(name in target)) return undefined;
+      const answer = target[name].bind(target) as (...all: unknown[]) => unknown;
+      return (...all: unknown[]) => {
+        const [first] = all;
+        const opens = typeof first === "object" && first !== null && "openFinal" in first && first.openFinal === true;
+        asked.push(opens ? "open" : name);
+        return answer(...all);
+      };
+    },
+  });
 }
 
 start(connect);

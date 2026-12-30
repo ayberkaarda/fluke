@@ -11,6 +11,8 @@ const open = async (page: Page, place: string, query = "") => {
   await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
 };
 
+const asked = (page: Page) => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+
 /** Ready to look at: the slowest answer has been drawn. */
 const drawn = (page: Page) => expect(page.locator(".tags span").first()).toBeAttached();
 
@@ -46,7 +48,7 @@ test.describe("the truth step by step", () => {
     await page.getByRole("button", { name: "Show the truth" }).click();
     for (let step = 2; step <= 5; step++) {
       await expect(steps.nth(step - 2)).toHaveAttribute("aria-current", "step");
-      await page.getByRole("button", { name: step === 5 ? "Show the verdict" : "Next correction" }).click();
+      await page.getByRole("button", { name: { 4: "Open the new data", 5: "Show the verdict" }[step] ?? "Next correction" }).click();
     }
     await expect(page.locator("h1")).toHaveText("Consistent with luck.");
     const look = () =>
@@ -110,6 +112,35 @@ test.describe("building a rule", () => {
     await page.getByRole("button", { name: "Check it now" }).click();
     await expect(page.locator(".rail button").first()).toHaveAttribute("aria-current", "step");
   });
+
+  test("neither checks nor opens anything before it is asked to", async ({ page }) => {
+    await open(page, "build");
+    await page.locator(".rail button").nth(4).click();
+    await expect(page.locator("h1")).toHaveText("Not checked yet.");
+    await page.waitForTimeout(600);
+    expect((await asked(page)).filter((one) => ["audit", "lookAhead", "open"].includes(one))).toEqual([]);
+    await page.getByRole("button", { name: "Check it now" }).click();
+    await expect(page.locator(".rail button").first()).toHaveAttribute("aria-current", "step");
+    const names = ["Next correction", "Next correction", "Open the new data", "Show the verdict"];
+    for (const [i, name] of names.entries()) {
+      if (i === 2) expect(await asked(page)).not.toContain("open");
+      await page.getByRole("button", { name }).click();
+      await expect(page.locator(".rail button").nth(i + 1)).toHaveAttribute("aria-current", "step");
+    }
+    await expect(page.locator(".deciders dt")).toHaveCount(3);
+    expect((await asked(page)).filter((one) => one === "open")).toHaveLength(1);
+  });
+
+  test("the words follow a slider only together with the picture", async ({ page }) => {
+    await open(page, "build", "?delay=400");
+    const slider = page.getByRole("slider").first();
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator(".o2")).toHaveClass(/stale/);
+    await expect(page.locator(".o8")).toHaveClass(/stale/);
+    await expect(page.locator(".stale")).toHaveCount(0);
+    await expect(page.locator(".pileh")).toContainText("with 2 settings");
+  });
 });
 
 test.describe("the game", () => {
@@ -125,8 +156,21 @@ test.describe("the game", () => {
       await expect(page.locator(".score .now")).toContainText(String(round + 1));
       await page.locator(".answer .main").focus();
       await page.keyboard.press("Enter");
+      // The next Tab goes on from the question, and not from the top of the page.
+      if (round === 4) break;
+      await expect(page.getByRole("button", { name: /^Skill/ })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(luck).toBeFocused();
     }
     await expect(page.locator(".answer .big")).toHaveText(/^[0-5] of 5$/);
+  });
+
+  test("names the methods and keeps the hidden signal apart from what the rule shows", async ({ page }) => {
+    await open(page, "guess");
+    await page.getByRole("button", { name: /^Skill/ }).click();
+    await expect(page.locator(".deciders dt")).toHaveText(["Reality check", "Deflated Sharpe ratio", "New data"]);
+    await expect(page.locator(".shows")).toContainText("What this rule shows:");
+    await expect(page.locator(".answer")).toContainText(/We hid (nothing|a signal) in this market\./);
   });
 });
 
@@ -146,6 +190,35 @@ test.describe("the race", () => {
     await page.getByRole("button", { name: "New data", exact: true }).click();
     await expect(page.locator(".end h2")).toContainText("place");
   });
+});
+
+test("what plays stops when less motion is wanted, and the buttons are there", async ({ page }) => {
+  await open(page, "race");
+  await page.getByRole("button", { name: "Start the race" }).click();
+  await page.emulateMedia(still);
+  await expect(page.getByRole("button", { name: "New data", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await open(page, "rule");
+  await page.getByRole("button", { name: "Show the truth" }).click();
+  await page.emulateMedia(still);
+  await expect(page.getByRole("button", { name: "Next correction" })).toBeVisible();
+});
+
+test("a changed address is followed, and coming back finds the same state", async ({ page }) => {
+  await page.emulateMedia(still);
+  await open(page, "rule");
+  await page.evaluate(() => (location.hash = "#rule?step=3"));
+  await expect(page.locator(".rail button").nth(2)).toHaveAttribute("aria-current", "step");
+  await page.getByRole("link", { name: "The race" }).click();
+  await page.getByRole("button", { name: "Try another market" }).click();
+  await page.getByRole("button", { name: "New data", exact: true }).click();
+  await expect(page).toHaveURL(/seed=/);
+  const seed = new URL(page.url()).hash;
+  await page.getByRole("link", { name: "Forecast" }).click();
+  await page.getByRole("link", { name: "The race" }).click();
+  await expect(page).toHaveURL(new RegExp(`${seed.replace("?", "\\?")}$`));
+  await expect(page.locator(".end h2")).toContainText("place");
 });
 
 test("the keyboard reaches everything, with a visible focus, and a new place begins at its heading", async ({ page }) => {
@@ -185,7 +258,7 @@ test("a change of the language keeps the place, the state and the focus", async 
   await page.getByRole("button", { name: "Türkçe" }).click();
   await expect(page.getByRole("button", { name: "English" })).toBeFocused();
   await expect(page.locator(".rail button").nth(2)).toHaveAttribute("aria-current", "step");
-  await expect(page.locator("h1")).toContainText("deneme");
+  await expect(page.locator("h1")).toContainText("84 ayar");
 });
 
 test("the menu of a narrow screen opens, closes with Escape and leads on", async ({ page }) => {

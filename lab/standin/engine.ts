@@ -435,7 +435,8 @@ export async function read(file: Blob, name: string): Promise<{ readonly result:
   if (seen.length < 100) return refuse([{ line: 1, code: "too-few-rows" }]);
   const closes = Float64Array.from(seen, (one) => one.value);
   const times = Float64Array.from(seen, (one) => one.time);
-  const id = `file ${name} ${String(files++)}` as MarketId;
+  // The same prices are the same market, as in the engine.
+  const id = `file ${String(closes.length)} ${String(closes.reduce((all, one) => (all * 31 + one) % 1e9, 7))}` as MarketId;
   const fresh = Math.floor(seen.length * 0.4);
   const known = seen.length - (fresh < 100 ? 0 : fresh);
   const info = infoOf(id, "own-file", name, closes, times, known - 1, findings);
@@ -444,7 +445,6 @@ export async function read(file: Blob, name: string): Promise<{ readonly result:
     market: { info, closes, truth: { hasSignal: false, signal: null, sharpe: 0 } },
   };
 }
-let files = 0;
 
 export function standin(how: Behaviour = {}): Engine {
   const markets = new Map<string, Market>();
