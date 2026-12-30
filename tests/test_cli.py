@@ -238,3 +238,34 @@ def test_no_help_recommends_anything(command: str) -> None:
     result = run(*command.split(), "--help")
     assert result.exit_code == 0
     assert not re.search(r"\b(buy|sell now|profitable|safe)\b", result.output, re.IGNORECASE)
+
+
+def test_forecasts_are_compared_with_baselines(tmp_path: Path) -> None:
+    made = run(
+        *("data", "synthetic", "--weather", "regimes", "--bars", "1700"),
+        *("--folder", str(tmp_path)),
+    )
+    assert made.exit_code == 0, made.output
+    file, ledger = str(next(tmp_path.iterdir())), str(tmp_path / "study.ledger")
+    given = ("--market", file, "--ledger", ledger)
+    sizes = run("forecast", "volatility", *given)
+    assert sizes.exit_code == 0, sizes.output
+    assert "195 judged bars, 5 trials" in sizes.output
+    assert re.search(r"adapted HAR regression: [+-]\d\.\d{4}, \d+\.\d%", sizes.output)
+    assert re.search(r"90%: up to \d+\.\d\d% to each side", sizes.output)
+    costs = ("--fee", "0.001", "--spread", "0", "--slippage", "0")
+    ways = run("forecast", "direction", *given, *costs)
+    assert ways.exit_code == 0, ways.output
+    # Two ways that say the same at every bar are one trial, so there can be less than 12.
+    assert re.search(r"199 judged bars, (9|10|11|12) trials", ways.output)
+    assert re.search(r"always up: \d+\.\d% right, 100\.0% answered, up\n", ways.output)
+    assert re.search(r"boosted trees with abstention: .*, (up|down|no opinion)\n", ways.output)
+    assert re.search(r"if the price moves: \d+% to \d+%", ways.output)
+
+
+def test_too_few_bars_for_a_forecast_are_an_error(tmp_path: Path) -> None:
+    run("data", "synthetic", "--weather", "regimes", "--bars", "900", "--folder", str(tmp_path))
+    file = str(next(tmp_path.iterdir()))
+    found = run("forecast", "volatility", "--market", file, "--ledger", str(tmp_path / "a.ledger"))
+    assert found.exit_code == 1
+    assert "The plan needs more than 1505 bars" in found.output

@@ -44,7 +44,7 @@ Signals that are not numbers from −1 to 1 are an error that names the variant 
 
 The interest rate for the Sharpe ratio is 0. Buy-and-hold is measured by the same engine with the same costs.
 
-If a bar loses all capital, the result is −100 %, and nothing happens after that.
+If a bar leaves at most a millionth of the capital, all of it counts as lost: the result is −100 %, and nothing happens after that. Without this limit the last digit of a return could decide between nothing and next to nothing. A price that falls as far as prices may fall within a bar, to a thousandth, is no ruin.
 
 ## How it is checked
 
