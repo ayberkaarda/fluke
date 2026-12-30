@@ -20,12 +20,15 @@ from fluke.models.features import (
     check_features,
     features,
 )
-from fluke.models.learners import boosted, logistic
-from fluke.models.plan import Plan
+from fluke.models.learners import boosted, likelihood, logistic
+from fluke.models.plan import LEAST_ROWS, Plan
 from fluke.validate import walk_forward
 
 SURE: Final = 0.9
-"""How much the range of the chance has to hold before it can carry an opinion."""
+"""The level of the range that has to lie on one side of one half. It is a chosen threshold and no
+error rate: that would need outcomes that do not depend on each other."""
+CUTS: Final = 20
+"""Places at which the detector looks at the features before a model learns from them."""
 
 
 class Answer(StrEnum):
@@ -42,9 +45,14 @@ class Answer(StrEnum):
     """An opinion only if the whole range of the chance of a rise lies on one side of one half."""
 
 
+BASELINES: Final = (Answer.ALWAYS_UP, Answer.LAST_MOVE, Answer.AVERAGE_MOVE)
+
+
 @dataclass(frozen=True)
 class Forecasts:
     """Every way to answer is a variant: 1 for up, -1 for down, 0 for no opinion.
+
+    The features go through the look-ahead detector before any model learns, whoever asks.
 
     There are no signals before the plan starts. The models learn anew on the way, always from bars
     whose next move is known, and calibrate with their own earlier forecasts.
@@ -67,6 +75,8 @@ class Forecasts:
         rows = np.zeros((len(wanted), len(bars)))
         if len(bars) <= self.plan.start:
             return rows
+        if set(wanted) - set(BASELINES):
+            check_features(self.make, bars, cuts=CUTS)
         learned: dict[Answer, Floats] = {}
         for row, answer in zip(rows, wanted, strict=True):
             row[self.plan.start :] = self._said(answer, bars, learned)[self.plan.start :]
@@ -116,6 +126,9 @@ def chances(bars: Bars, model: Answer, plan: Plan, make: Features = features) ->
     for split in walk:
         learn, now = split.train[WARM_UP:], split.test
         learn = learn[~np.isnan(rose[learn])]
+        if len(learn) < LEAST_ROWS:
+            result[now] = 0.5  # Too few moves to learn from, so there is no opinion.
+            continue
         if model is Answer.LOGISTIC:
             result[now] = logistic(values[learn], rose[learn], values[now])
         else:
@@ -126,6 +139,7 @@ def chances(bars: Bars, model: Answer, plan: Plan, make: Features = features) ->
                 values[now],
                 horizon=1,
                 embargo=plan.embargo,
+                score=likelihood(rose[learn]),
             )
     result.flags.writeable = False
     return result
@@ -146,26 +160,25 @@ class DirectionReport:
     """1, -1 or 0 for each answer and bar."""
     rose: Floats
     """1, 0, or NaN if the price did not move."""
+    chance: tuple[Floats, Floats] | None
+    """The ends of the range for the chance of a rise, if the price moves, after the boosted trees.
+    None if they were not asked."""
     judged: slice
     results: Results
     """The same signals in the engine, after costs. All variants are in the ledger."""
 
     def answered(self) -> Floats:
-        """The share of the judged bars with an answer, for each way to answer."""
-        return np.asarray((self._judged()[0] != 0).mean(axis=1))
+        """The share of all judged bars with an answer, also of those without a move."""
+        return np.asarray((self.signals[:, self.judged] != 0).mean(axis=1))
 
     def right(self) -> Floats:
-        """The share of right ones among the answers, NaN if there was none."""
-        said, rose = self._judged()
+        """The share of right ones among the answers for bars that moved, NaN if there was none."""
+        moved = ~np.isnan(self.rose[self.judged])
+        said, rose = self.signals[:, self.judged][:, moved], self.rose[self.judged][moved]
         count = (said != 0).sum(axis=1)
         good = (said == 2 * rose - 1).sum(axis=1)
         share: Floats = np.divide(good, count, out=np.full(len(said), np.nan), where=count > 0)
         return share
-
-    def _judged(self) -> tuple[Floats, Floats]:
-        rose = self.rose[self.judged]
-        moved = ~np.isnan(rose)
-        return self.signals[:, self.judged][:, moved], rose[moved]
 
 
 def forecast_direction(
@@ -174,21 +187,25 @@ def forecast_direction(
     ledger: Ledger,
     forecasts: Forecasts | None = None,
 ) -> DirectionReport:
-    """Check the features, send all ways to answer through the engine, and count what was right."""
+    """Send all ways to answer through the engine, and count what was right."""
     if type(ledger) is not Ledger:
         raise TypeError("There are no results without a ledger")
     forecasts = forecasts or Forecasts()
     bars, plan = market.bars, forecasts.plan
     if len(bars) - 1 <= plan.judged_from:
         raise ValueError(f"The plan needs more than {plan.judged_from + 1} bars")
-    check_features(forecasts.make, bars, cuts=20)
     # The engine asks first and writes the variants down before anything is compared here.
     results = backtest(market, forecasts, costs, ledger, keep_returns=True)
     signals = checked_signals(forecasts, bars, 0, forecasts.variants)
+    chance = None
+    if {Answer.BOOSTED, Answer.BOOSTED_SURE} & set(forecasts.answers):
+        said = chances(bars, Answer.BOOSTED, plan, forecasts.make)
+        chance = chance_of_a_rise(said, rises(bars), forecasts.sure)[1:]
     return DirectionReport(
         answers=forecasts.answers,
         signals=signals,
         rose=rises(bars),
+        chance=chance,
         judged=slice(plan.judged_from, len(bars) - 1),
         results=results,
     )
