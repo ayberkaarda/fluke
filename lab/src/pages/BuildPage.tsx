@@ -12,11 +12,32 @@ import {
   untried,
 } from "../lab/bench.ts";
 import { useAsk, useWords, type Words } from "../lab/context.tsx";
-import { above, brightest, changes, dissent, isSplit, middle, total } from "../lab/questions.ts";
+import {
+  above,
+  brightest,
+  candidates,
+  changes,
+  dissent,
+  isSplit,
+  middle,
+  strongest,
+  total,
+} from "../lab/questions.ts";
 import { ALL, type BuiltRule, FAMILIES, nameOf, scales, settings } from "../lab/rules.ts";
 import { type StudyView, useStudy } from "../lab/useStudy.ts";
-import { luckAt, Pile, RuleCurve, spans, valueAt } from "../parts/Evidence.tsx";
+import {
+  countText,
+  luckAt,
+  nameFor,
+  otherText,
+  Pile,
+  RuleCurve,
+  spans,
+  unitOf,
+  valueAt,
+} from "../parts/Evidence.tsx";
 import { Title } from "../parts/Frame.tsx";
+import { Deciders } from "../parts/Methods.tsx";
 import { Rail, railValues, STEPS } from "../parts/Rail.tsx";
 import {
   DisagreeView,
@@ -48,9 +69,20 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
   const toBest = useRef(false);
   const { rule, tried, step, place } = bench;
   const desk = { study: bench.study, place };
-  const { view, error, slow } = useStudy({ desk, honestDesk: desk, tried, rule, step, ahead: false, delay: REST });
+  // Nothing is checked or opened behind the question whether to check.
+  const allowed = isChecked(bench) ? step : 0;
+  const { view, error, slow } = useStudy({
+    desk,
+    tried,
+    judged: rule === null ? [] : candidates(tried, rule),
+    rule,
+    step: allowed,
+    ahead: false,
+    wide: true,
+    delay: REST,
+  });
   const info = useAsk(`market ${bench.study}`, (lab, options) => lab.market(place, options));
-  const truth = useAsk(step === 5 && place.kind === "made" ? `truth ${bench.study}` : null, async (lab) =>
+  const truth = useAsk(allowed === 5 && place.kind === "made" ? `truth ${bench.study}` : null, async (lab) =>
     (await lab.engine()).truth((await lab.market(place)).id),
   );
   const best = view === null ? undefined : brightest(view.runs);
@@ -109,9 +141,10 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
       />
     );
 
-  const { checked, opened, many, step: shown } = view;
-  const tries = tried.length;
-  const values = railValues(view, tries, words);
+  const { checked, opened, step: shown } = view;
+  const tries = view.trials ?? tried.length;
+  const values = railValues(view, words);
+  const other = otherText(view, words);
   const verdict = opened?.verdict;
   const back = () => {
     to(0);
@@ -140,6 +173,7 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
             {t("state.backToRule")}
           </button>
         }
+        about={other}
       />
     );
   if (shown >= 4 && verdict?.kind === "no-verdict")
@@ -150,9 +184,14 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
   const isBest = best !== undefined && nameOf(best.rule) === name;
   const own = place.kind === "own";
   const luck = luckAt(view, true);
-  const half = many === null ? null : pct(middle(many.best));
+  const half = luck === null ? null : pct(middle(luck.luck.best));
+  const unit = unitOf(market);
   const [head, sub] = sentences(view, { tries, isBest, own, market }, words);
   const waiting = shown < step;
+  /** The curve and the words still belong to the setting before, or the dots to a shorter list. */
+  const stale = !view.current;
+  const staleLuck = luck?.current !== true;
+  const counted = countText(view, tried.length, words);
   const truthButton = (
     <button
       type="button"
@@ -161,16 +200,26 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
         if (!waiting) to(step < 5 ? step + 1 : 0);
       }}
     >
-      {t(step === 0 ? "do.show" : step < 5 ? "do.next" : "build.restart")}
+      {t(
+        step === 0
+          ? "do.show"
+          : step === 3
+            ? "do.open"
+            : step === 4
+              ? "do.verdict"
+              : step < 5
+                ? "do.next"
+                : "build.restart",
+      )}
     </button>
   );
   return (
-    <div className="build" aria-busy={waiting}>
+    <div className="build">
       <div className="wrap two">
         <div className="set">
           <div className="o o3">
             <Title>{t("build.title")}</Title>
-            {!own && <p className="where">{t("picked.build")}</p>}
+            {!own && <p className="where">{t("picked.not")}</p>}
             {onSwitch !== null && (
               <p className="where">
                 {own && <span>{t("build.onOwn", { name: place.name })} </span>}
@@ -183,7 +232,7 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
           <div className="o o4">
             {kinds}
             <p className="explain">{t(`build.${rule.family}.text`)}</p>
-            <Sliders rule={rule} onBench={onBench} />
+            <Sliders rule={rule} unit={unit} onBench={onBench} />
             <label className="peek">
               <input
                 type="checkbox"
@@ -194,7 +243,7 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
                 }}
               />
               <span>
-                {t("build.peek")}
+                {t(`build.peek${unit}`)}
                 <small>{t("build.peekText")}</small>
               </span>
             </label>
@@ -209,13 +258,16 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
                 <i key={nameOf(one)} className={nameOf(one) === name ? "me" : ""} />
               ))}
             </div>
-            <p className="lesson">
-              {half !== null &&
-                many !== null &&
-                (tries === 1
-                  ? rich("build.lessonOne", { p: half })
-                  : rich("build.lesson", { n: num(tries), p: half }))}
-            </p>
+            <div className={staleLuck ? "lesson stale" : "lesson"}>
+              {half !== null && luck !== null && shown !== 4 && (
+                <p>
+                  {luck.settings === 1
+                    ? rich("build.lessonOne", { p: half })
+                    : rich("build.lesson", { n: num(luck.settings), p: half })}
+                </p>
+              )}
+              {counted !== null && !staleLuck && <p className="fine">{counted}</p>}
+            </div>
             <div className="acts">
               <button
                 type="button"
@@ -245,9 +297,10 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
         </div>
         <div className="right">
           <div className="top o o1">
-            <div aria-live="polite">
+            <div aria-live="polite" className={stale ? "stale" : ""}>
               <h2>{head}</h2>
-              <p>{sub}</p>
+              <p>{stale && slow ? t("build.busy") : sub}</p>
+              {other !== null && <p className="fine">{other}</p>}
               {shown === 1 && checked?.leak != null && (
                 <button
                   type="button"
@@ -262,23 +315,31 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
             </div>
             <div className="beside">{truthButton}</div>
           </div>
-          <div className="o o2">
-            <RuleCurve view={view} market={market} time={350} />
+          <div className={stale ? "o o2 stale" : "o o2"}>
+            <RuleCurve view={view} market={market} time={350} busy={stale || waiting} />
           </div>
           <div className="o o6">{truthButton}</div>
           <Rail values={values} current={shown} onStep={to} />
-          <div className="o o8">
+          {shown === 5 && verdict?.kind === "judgement" && (
+            <div className="o o7">
+              <Deciders judgement={verdict} />
+            </div>
+          )}
+          <div className={staleLuck || stale ? "o o8 stale" : "o o8"}>
             <div className="pileh">
               <p>
                 {shown === 4
                   ? t("build.luckFresh")
-                  : tries === 1
+                  : luck === null || luck.settings === 1
                     ? t("build.luckOne")
-                    : t("build.luck", { n: num(tries) })}
+                    : t("build.luck", { n: num(luck.settings) })}
               </p>
-              <span>{t(own ? "build.dotsOwn" : "build.dots")}</span>
+              <span>
+                {t(own ? "build.dotsOwn" : "build.dots")}
+                {rule.peek === true && shown < 2 && `. ${t("build.blind")}`}
+              </span>
             </div>
-            <Pile luck={luck} value={valueAt(view)} />
+            <Pile luck={luck?.luck ?? null} value={valueAt(view)} busy={staleLuck || stale} />
           </div>
         </div>
       </div>
@@ -286,11 +347,17 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
   );
 }
 
-function Sliders({ rule, onBench }: { readonly rule: BuiltRule; readonly onBench: Props["onBench"] }) {
+interface SliderProps {
+  readonly rule: BuiltRule;
+  readonly unit: "" | ".bar";
+  readonly onBench: Props["onBench"];
+}
+
+function Sliders({ rule, unit, onBench }: SliderProps) {
   const { t, num, dec } = useWords();
   const [first, second] = scales(rule.family);
   const [a, b] = settings(rule);
-  const days = (value: number) => t("build.days", { n: num(value) });
+  const days = (value: number) => t(`build.days${unit}`, { n: num(value) });
   const far = (value: number) => t("build.deviations", { n: dec(value, 1) });
   const crossing = rule.family === "crossings";
   const sliders = [
@@ -336,29 +403,53 @@ interface About {
 function sentences(view: StudyView, { tries, isBest, own, market }: About, words: Words) {
   const { t, rich, pct, num } = words;
   const { step, run, checked, opened, many } = view;
+  const settings = many?.settings ?? 1;
+  const unit = unitOf(market);
   const raw = total(run.gross);
   if (step === 0 || checked === null)
     return [
       rich(own ? "build.0.own" : "build.0", { p: pct(raw) }),
-      tries > 1 && isBest ? t("build.0.best", { n: num(tries) }) : t("build.0.text"),
+      view.runs.length > 1 && isBest ? t("build.0.best", { n: num(view.runs.length) }) : t("build.0.text"),
     ];
   const paid = total(checked.paid);
-  const k = num(above(many?.best ?? [], paid));
+  const k = num(above(many?.luck.best ?? [], paid));
   if (step === 1)
     return checked.leak === null
       ? [t("build.1.clean"), t("build.1.cleanText")]
-      : [t("build.1.leak"), rich("build.1.leakText", { p: pct(raw), q: pct(total(checked.known)) })];
+      : [
+          t(`build.1.leak${unit}`),
+          rich("build.1.leakText", {
+            p: pct(raw),
+            q: pct(total(checked.known)),
+          }),
+        ];
   if (step === 2)
     return [
       rich("build.2", { p: pct(paid) }),
       t("rule.2.text", { n: num(changes(checked.known, checked.market.searchCloses)) }),
     ];
+  const judged = strongest(view.runs.filter((one) => one.rule.peek !== true));
+  const next = judged === undefined ? null : nameFor(judged.rule, unit, words);
   if (step === 3)
-    return [tries === 1 ? t("build.3.one") : t("build.3", { n: num(tries) }), t("build.3.text", { k })];
+    return [
+      tries === 1 ? t("build.3.one") : t("build.3", { n: num(tries) }),
+      <>
+        {settings === 1 ? t("build.3.oneText", { k }) : t("build.3.text", { k, s: num(settings) })}{" "}
+        {market !== null && market.finalReturns > 0 && next !== null && t("judged.next", { name: next })}
+      </>,
+    ];
   if (step === 4)
     return [
-      rich("build.4", { p: opened?.fresh == null ? "\u2013" : pct(total(opened.fresh)) }),
-      own ? t("build.4.own", { span: spans(market, words)[1] }) : t("build.4.text"),
+      rich("build.4", {
+        p: opened?.fresh == null ? "\u2013" : pct(total(opened.fresh)),
+      }),
+      opened?.fresh == null
+        ? t("own.noNew")
+        : !opened.isNew
+          ? t("fresh.again")
+          : own
+            ? t("build.4.own", { span: spans(market, words)[1] })
+            : t("build.4.text"),
     ];
   const verdict = opened?.verdict;
   const luck = verdict?.kind !== "judgement" || verdict.conclusion === "consistent with luck";
@@ -366,7 +457,9 @@ function sentences(view: StudyView, { tries, isBest, own, market }: About, words
   return [
     t(luck ? "build.5.luck" : "build.5.beyond"),
     <>
-      {tries === 1 ? rich("build.5.one", { p: pct(paid), k }) : rich("build.5.text", { p: pct(paid), n: num(tries), k })}
+      {settings === 1
+        ? rich("build.5.one", { p: pct(paid), k })
+        : rich("build.5.text", { p: pct(paid), n: num(settings), k })}
       {apart !== null && ` ${t(`verdict.apart.${apart}`)}`}
     </>,
   ];

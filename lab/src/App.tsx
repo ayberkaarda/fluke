@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Bench, openBench } from "./lab/bench.ts";
-import { type Page, PageProvider } from "./lab/context.tsx";
-import type { Lab } from "./lab/lab.ts";
+import { type Page, PageProvider, type Visit } from "./lab/context.tsx";
+import type { Lab, Place as AnyPlace } from "./lab/lab.ts";
 import { format, parse, type PlaceName, type Route } from "./lab/route.ts";
 import { start } from "./lab/rules.ts";
 import { BUILDER } from "./lab/scenes.ts";
@@ -14,6 +14,8 @@ import { RacePage } from "./pages/RacePage.tsx";
 import { RulePage } from "./pages/RulePage.tsx";
 import { Header, Strip } from "./parts/Frame.tsx";
 
+type Place = Extract<AnyPlace, { kind: "own" }>;
+
 const MADE = openBench("builder", { kind: "made", world: BUILDER }, start("crossings", false));
 
 /** What the visitor has done stays here while the page is open, also when the place changes. */
@@ -22,13 +24,18 @@ export function App({ lab }: { readonly lab: Lab }) {
   const [route, setRoute] = useState<Route>(() => parse(location.hash));
   const [round, setRound] = useState(0);
   const [made, setMade] = useState<Bench>(MADE);
-  const [ownBench, setOwnBench] = useState<Bench | null>(null);
+  /** One list of tries for each market of the visitor, by the id of the market. */
+  const [ownBenches, setOwnBenches] = useState<Readonly<Record<string, Bench>>>({});
+  const [ownId, setOwnId] = useState<string | null>(null);
   const [onOwn, setOnOwn] = useState(false);
   const [own, setOwn] = useState<OwnState>(CHOOSE);
   const [game, setGame] = useState(NEW_GAME);
   const main = useRef<HTMLElement>(null);
   const moved = useRef(false);
+  /** The prices that were read last. */
+  const last = useRef<Place | null>(null);
   const touched = useRef(false);
+  const visit = useRef<Visit>({}).current;
   const text = messages[locale];
   const other = locale === "en" ? "tr" : "en";
 
@@ -78,19 +85,50 @@ export function App({ lab }: { readonly lab: Lab }) {
     setRound((old) => old + 1);
   }, [lab]);
   const page = useMemo<Page>(
-    () => ({ lab, locale, round, restart, touched, go, note }),
-    [lab, locale, round, restart, go, note],
+    () => ({ lab, locale, round, restart, visit, touched, go, note }),
+    [lab, locale, round, restart, visit, go, note],
   );
-  const changeOwnBench = useCallback((change: Bench | ((old: Bench) => Bench)) => {
-    setOwnBench((old) => (old === null ? null : typeof change === "function" ? change(old) : change));
-  }, []);
+  const ownBench = ownId === null ? null : (ownBenches[ownId] ?? null);
+  const changeOwnBench = useCallback(
+    (change: Bench | ((old: Bench) => Bench)) => {
+      if (ownId === null) return;
+      setOwnBenches((all) => {
+        const old = all[ownId];
+        return old === undefined
+          ? all
+          : {
+              ...all,
+              [ownId]: typeof change === "function" ? change(old) : change,
+            };
+      });
+    },
+    [ownId],
+  );
   const build = () => {
     if (own.kind !== "ready") return;
-    const study = `own ${String(own.place.id)}`;
-    // The tries in these prices stay counted if the visitor comes back with the same file.
-    if (ownBench?.study !== study) setOwnBench(openBench(study, own.place, null));
+    const { place } = own;
+    // The tries belong to the prices. The same ones have their list again, also under another name.
+    setOwnBenches((all) => ({
+      ...all,
+      [place.id]: {
+        ...(all[place.id] ?? openBench(`own ${place.id}`, place, null)),
+        place,
+      },
+    }));
+    if (ownBench !== null && ownBench.place.kind === "own" && ownBench.place.id !== place.id)
+      void lab.release(ownBench.place);
+    setOwnId(place.id);
     setOnOwn(true);
   };
+
+  // Prices that nobody can build on any more need no memory. Their tries stay counted.
+  const ready = own.kind === "ready" ? own.place : null;
+  useEffect(() => {
+    if (ready === null) return;
+    const old = last.current;
+    last.current = ready;
+    if (old !== null && old.id !== ready.id && old.id !== ownId) void lab.release(old);
+  }, [lab, ready, ownId]);
 
   const { place, query } = route;
   const useOwn = onOwn && ownBench !== null;

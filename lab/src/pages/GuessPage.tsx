@@ -2,14 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Chart } from "../charts/Chart.tsx";
 import { drawGuess } from "../charts/guess.ts";
 import type { Stage } from "../charts/stage.ts";
-import type { LuckResult, Path, Rule } from "../engine/api.ts";
+import type { Judgement, LuckResult, Path, Rule } from "../engine/api.ts";
 import { type Asked, useAsk, useStill, useWords, type Words } from "../lab/context.tsx";
 import type { Desk } from "../lab/lab.ts";
-import { above, brightest, open, total } from "../lab/questions.ts";
+import { above, open, strongest, total } from "../lab/questions.ts";
+import { distinct, honest } from "../lab/rules.ts";
 import { ROUNDS, type Scene } from "../lab/scenes.ts";
 import { useLuck } from "../lab/useStudy.ts";
 import { Pile } from "../parts/Evidence.tsx";
 import { Title } from "../parts/Frame.tsx";
+import { Deciders } from "../parts/Methods.tsx";
 import { Failure } from "../parts/States.tsx";
 
 /** What is known about a round once it was opened. It is kept for the table at the end. */
@@ -40,7 +42,7 @@ interface Shown {
 interface Opened {
   readonly fresh: Path | null;
   readonly skill: boolean;
-  readonly beyond: boolean;
+  readonly judgement: Judgement | null;
 }
 
 export function GuessPage({ game, onGame }: { readonly game: Game; readonly onGame: (game: Game) => void }) {
@@ -51,6 +53,7 @@ export function GuessPage({ game, onGame }: { readonly game: Game; readonly onGa
   const scene = ROUNDS[round] as Scene;
   const desk: Desk = { study: `guess ${String(round)}`, place: { kind: "made", world: scene.world } };
   const name = String(round);
+  const heading = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
   const low = useRef<HTMLElement>(null);
@@ -58,28 +61,38 @@ export function GuessPage({ game, onGame }: { readonly game: Game; readonly onGa
   const [follow, setFollow] = useState<"none" | "guess" | "answer">("none");
 
   const shown = useAsk<Shown>(`round ${name}`, (lab, options) =>
-    lab.keep(`round ${name}`, async () => {
-      const best = brightest(
-        (await lab.results(desk, scene.tried, options)).map((run) => ({ ...run, gross: run.net })),
-      );
-      if (best === undefined) throw new Error("A round has no rule");
-      return { rule: best.rule, old: best.net };
-    }),
+    lab.keep(
+      `round ${name}`,
+      async (_, own) => {
+        // The rule on the page is the one that the verdict is going to be about.
+        const best = strongest(await lab.results(desk, scene.tried, own));
+        if (best === undefined) throw new Error("A round has no rule");
+        return {
+          rule: best.rule,
+          old: (await lab.result(desk, best.rule, own)).net,
+        };
+      },
+      options,
+    ),
   );
   const luck = useLuck(desk.place, shown.current ? scene.tried : null, "search");
   // The new data and the true answer are only asked for after the guess.
   const opened = useAsk<Opened>(guess === null || !shown.current ? null : `answer ${name}`, (lab, options) =>
-    lab.keep(`answer ${name}`, async (engine) => {
-      if (shown.value === null) throw new Error("There is nothing to answer");
-      const { fresh, verdict } = await open(lab, desk, shown.value.rule, scene.tried, options);
-      const market = await lab.market(desk.place, options);
-      const truth = await engine.truth(market.id);
-      return {
-        fresh,
-        skill: truth.hasSignal,
-        beyond: verdict.kind === "judgement" && verdict.conclusion === "not explained by luck alone",
-      };
-    }),
+    lab.keep(
+      `answer ${name}`,
+      async (engine, own) => {
+        if (shown.value === null) throw new Error("There is nothing to answer");
+        const { fresh, verdict } = await open(lab, desk, distinct(scene.tried.map(honest)), own);
+        const market = await lab.market(desk.place, own);
+        const truth = await engine.truth(market.id);
+        return {
+          fresh,
+          skill: truth.hasSignal,
+          judgement: verdict.kind === "judgement" ? verdict : null,
+        };
+      },
+      options,
+    ),
   );
   const freshLuck = useLuck(
     desk.place,
@@ -92,12 +105,13 @@ export function GuessPage({ game, onGame }: { readonly game: Game; readonly onGa
       : {
           guess,
           skill: opened.value.skill,
-          beyond: opened.value.beyond,
+          beyond: opened.value.judgement?.conclusion === "not explained by luck alone",
           tries: scene.tried.length,
-          better: above(luck.value.best, total(shown.value.old)),
+          better: above(luck.value.luck.best, total(shown.value.old)),
           fresh: opened.value.fresh === null ? Number.NaN : total(opened.value.fresh),
         };
   const done = answer !== null;
+  const ready = shown.current;
 
   useEffect(() => {
     if (follow === "answer" && done) {
@@ -105,11 +119,16 @@ export function GuessPage({ game, onGame }: { readonly game: Game; readonly onGa
       low.current?.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
       setFollow("none");
     } else if (follow === "guess" && guess === null) {
-      scrollTo({ top: 0, behavior: still ? "auto" : "smooth" });
+      // The next market takes a moment. Until its buttons can be pressed, the heading has the focus.
+      if (!ready) {
+        scrollTo({ top: 0, behavior: still ? "auto" : "smooth" });
+        heading.current?.querySelector<HTMLElement>("[data-title]")?.focus({ preventScroll: true });
+        return;
+      }
       first.current?.focus({ preventScroll: true });
       setFollow("none");
     }
-  }, [follow, done, guess, still]);
+  }, [follow, done, guess, still, ready]);
 
   const asked: readonly Asked<unknown>[] = [shown, luck, opened, freshLuck];
   const error = asked.find((one) => one.error !== null)?.error ?? null;
@@ -142,7 +161,7 @@ export function GuessPage({ game, onGame }: { readonly game: Game; readonly onGa
     <div className="guessing">
       <div className="sun">
         <section className="wrap stage">
-          <div className="ask">
+          <div className="ask" ref={heading}>
             <Title>{t("guess.title")}</Title>
             <p>{t("guess.ask", { i: num(round + 1) })}</p>
             <div className="guess" role="group" aria-label={t("guess.yours")}>
@@ -168,13 +187,14 @@ export function GuessPage({ game, onGame }: { readonly game: Game; readonly onGa
           <GuessChart
             old={shown.current ? (shown.value?.old ?? null) : null}
             fresh={done ? (opened.value?.fresh ?? null) : null}
-            luck={done ? luck.value : null}
-            freshLuck={done ? freshLuck.value : null}
+            luck={done ? (luck.value?.luck ?? null) : null}
+            freshLuck={done ? (freshLuck.value?.luck ?? null) : null}
+            busy={!shown.current || (guess !== null && !done)}
           />
         </section>
       </div>
       <div className="paper">
-        <section className="wrap low" ref={low} aria-live="polite" aria-busy={guess !== null && !done}>
+        <section className="wrap low" ref={low} aria-live="polite">
           {over ? (
             <Result
               all={all.filter((one) => one !== null)}
@@ -201,10 +221,15 @@ export function GuessPage({ game, onGame }: { readonly game: Game; readonly onGa
                     k: num(answer.better),
                   })}
                 </p>
-                <p>
-                  {t("guess.dots")} <b>{t(answer.beyond ? "verdict.beyond" : "verdict.luck")}</b>
+                <p>{t("guess.dots")}</p>
+                <Pile
+                  luck={luck.value?.luck ?? null}
+                  value={shown.value === null ? 0 : total(shown.value.old)}
+                />
+                <p className="q shows">
+                  {t("guess.rule")} {t(answer.beyond ? "says.beyond" : "says.luck")}
                 </p>
-                <Pile luck={luck.value} value={shown.value === null ? 0 : total(shown.value.old)} />
+                {opened.value?.judgement != null && <Deciders judgement={opened.value.judgement} />}
               </div>
             </>
           ) : (
@@ -285,11 +310,12 @@ interface ChartProps {
   readonly fresh: Path | null;
   readonly luck: LuckResult | null;
   readonly freshLuck: LuckResult | null;
+  readonly busy: boolean;
 }
 
 const FLAT = new Float64Array([1, 1]);
 
-function GuessChart({ old, fresh, luck, freshLuck }: ChartProps) {
+function GuessChart({ old, fresh, luck, freshLuck, busy }: ChartProps) {
   const words = useWords();
   const draw = useCallback(
     (stage: Stage) => {
@@ -318,6 +344,6 @@ function GuessChart({ old, fresh, luck, freshLuck }: ChartProps) {
       : fresh === null
         ? words.t("chart.curve", { p })
         : words.t("chart.curveOpen", { p, q: words.pct(total(fresh)) });
-  return <Chart draw={draw} label={label} className="curve" />;
+  return <Chart draw={draw} label={label} className="curve" busy={busy} />;
 }
 

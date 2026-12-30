@@ -37,9 +37,6 @@ interface Props {
   readonly onBuild: () => void;
 }
 
-/** Counts the files of this visit. */
-let files = 0;
-
 /** How many findings the page lists. The rest is counted. */
 const LISTED = 5;
 
@@ -87,7 +84,6 @@ export function PricesPage({ state, onState, onBuild }: Props) {
         await refuse([{ line: null, code: "file-too-large" }], 0);
         return;
       }
-      const place: Place = { kind: "own", id: ++files, file, name: file.name };
       const answer = await watched(async (options) => {
         const engine = await lab.engine();
         return engine.readCsv(file, file.name, options);
@@ -96,6 +92,12 @@ export function PricesPage({ state, onState, onBuild }: Props) {
         await refuse(answer.problems, answer.more);
         return;
       }
+      const place: Place = {
+        kind: "own",
+        id: answer.market.id,
+        file,
+        name: file.name,
+      };
       lab.adopt(place, answer.market);
       let values = new Float64Array(0);
       await watched(
@@ -257,18 +259,28 @@ function Working({ state, onStop }: { readonly state: Extract<OwnState, { kind: 
   // The scale stays while the pile grows, so that no dot moves to another column.
   const draw = useCallback(
     (stage: Stage) => {
-      drawPile(stage, values, null, { rule: "", pct: (share) => pct(share) }, [-0.8, 2]);
+      drawPile(
+        stage,
+        values,
+        null,
+        {
+          rule: "",
+          pct: (share) => pct(share),
+          beyond: (count, end) => t("chart.beyond", { n: num(count), p: end }),
+        },
+        [-1, 2],
+      );
     },
-    [values, pct],
+    [values, pct, num, t],
   );
   return (
-    <div className="card" aria-busy="true">
+    <div className="card">
       <h2>{t(done === null ? "own.reading" : "own.making")}</h2>
       <p>{done === null ? state.name : t("own.makingText")}</p>
       <p className="amount" role="status">
         {done === null ? "" : t("pile.count", { n: num(Math.min(WORLDS, done)) })}
       </p>
-      <Chart draw={draw} className="growing" label={t("pile.growing", { n: num(values.length) })} />
+      <Chart draw={draw} className="growing" busy label={t("pile.growing", { n: num(values.length) })} />
       <div className="acts">
         <button type="button" className="btn" onClick={onStop}>
           {t("own.stop")}
@@ -278,16 +290,22 @@ function Working({ state, onStop }: { readonly state: Extract<OwnState, { kind: 
   );
 }
 
-function Refused({ state, another }: { readonly state: Extract<OwnState, { kind: "refused" }>; readonly another: ReactNode }) {
-  const { t, num, dec } = useWords();
+function Refused({
+  state,
+  another,
+}: {
+  readonly state: Extract<OwnState, { kind: "refused" }>;
+  readonly another: ReactNode;
+}) {
+  const { t, num } = useWords();
   const { problems, more, lines, name, size } = state;
   const only = problems.length === 1 ? problems[0] : undefined;
   if (only?.code === "file-too-large")
     return (
       <div className="card" role="alert">
         <h2>{t("own.large")}</h2>
-        <p className="amount">{t("own.size", { n: dec(size / 1e6, size < 21e6 ? 1 : 0) })}</p>
-        <p>{t("own.largeText")}</p>
+        <p className="amount">{t("own.size", { n: num(size) })}</p>
+        <p className="named">{t("own.largeText", { name, n: num(LIMITS.csvBytes) })}</p>
         <p>
           <b>{t("own.helps")}</b> {t("own.helpsText")}
         </p>
@@ -354,16 +372,29 @@ interface ReadyProps {
 
 function Ready({ market, name, onBuild, onOther }: ReadyProps) {
   const words = useWords();
-  const { t, num, date } = words;
+  const { t, num } = words;
+  // Prices by the hour have a time of day. Those by the week have none.
+  const date = market.barsPerYear > 400 ? words.moment : words.date;
   const [old, later] = spans(market, words);
   const all = market.searchReturns + market.finalReturns + 1;
   const found = market.findings.length + market.moreFindings;
+  const twice = market.findings.some((one) => one.kind === "duplicate");
   const more = found - Math.min(LISTED, market.findings.length);
   return (
     <div className="card">
-      <h2>{t("own.ready", { span: t(daily(market) ? "span.days" : "span.prices", { n: num(all) }) })}</h2>
-      <p>{t("own.span", { name, a: date(market.firstTime), b: date(market.lastTime) })}</p>
-      <h3>{found === 0 ? t("own.clean") : t("own.know", { n: num(found) })}</h3>
+      <h2>
+        {t("own.ready", {
+          span: t(daily(market) ? "span.days" : "span.prices", { n: num(all) }),
+        })}
+      </h2>
+      <p>
+        {t("own.span", {
+          name,
+          a: date(market.firstTime),
+          b: date(market.lastTime),
+        })}
+      </p>
+      <h3>{found === 0 ? t("own.clean") : t(twice ? "own.knowTwice" : "own.know", { n: num(found) })}</h3>
       {found > 0 && (
         <ol className="found">
           {market.findings.slice(0, LISTED).map((one, i) => (
