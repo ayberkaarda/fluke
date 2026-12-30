@@ -32,6 +32,7 @@ jobs:
         with:
           tool: just@1.60.0
       - run: just python
+      - run: just bounds
 
   lab:
     strategy:

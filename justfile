@@ -10,7 +10,7 @@ setup:
     pnpm --dir lab install --frozen-lockfile
 
 # Everything CI runs, except the scanners.
-check: python lab e2e
+check: python bounds lab e2e
 
 # Format, lint, type-check and test the Python package.
 python:
@@ -29,3 +29,12 @@ lab:
 # Browser tests against the built lab, headless.
 e2e: lab
     pnpm --dir lab e2e
+
+# Run the Python tests once more with bounds checks in the compiled code.
+[env("NUMBA_BOUNDSCHECK", "1")]
+bounds:
+    uv run --locked pytest
+
+# Measure the speed of the engine on this computer.
+bench:
+    uv run --locked fluke bench
