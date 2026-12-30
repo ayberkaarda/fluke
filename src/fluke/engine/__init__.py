@@ -1,8 +1,11 @@
-"""The engine: signals to positions, costs and metrics. It knows nothing about statistics."""
+"""The engine: signals to positions, costs and metrics. It knows nothing about statistics.
+
+`UnauditedSignals` is in `fluke.engine.run` and not here: it is no way to an honest result.
+"""
 
 from fluke.engine.costs import CostModel
 from fluke.engine.run import (
-    FixedSignals,
+    Audit,
     Metrics,
     Results,
     Strategy,
@@ -11,8 +14,8 @@ from fluke.engine.run import (
 )
 
 __all__ = [
+    "Audit",
     "CostModel",
-    "FixedSignals",
     "Metrics",
     "Results",
     "Strategy",

@@ -2,9 +2,13 @@
 
 The only way into the engine is `backtest`. It takes signals, never positions, and holds each
 signal during the next bar. There is no option for anything else.
+
+The shift is all that the engine guards. A strategy sees the whole series and can compute the
+signal of a bar from later ones; the engine cannot notice that. Every result says so.
 """
 
 from dataclasses import dataclass, fields
+from enum import StrEnum
 from typing import Final, Protocol
 
 import numpy as np
@@ -15,8 +19,9 @@ from fluke.engine.costs import CostModel
 
 BLOCK_BYTES: Final = 64_000_000
 """Signals that are in memory at the same time."""
-STEADY: Final = 1e-9
-"""A result that varies less than this, relative to its mean, has no Sharpe ratio."""
+ROUNDING: Final = 1e-14
+"""Returns are exact to about 1e-16. A result that varies less than this is taken as steady, and
+has no Sharpe ratio."""
 
 
 class StrategyError(ValueError):
@@ -40,15 +45,31 @@ class Strategy(Protocol):
         One row for each variant and one column for each bar, with values from -1 (short) to 1
         (long). The value of a bar may use this bar and earlier ones. Use 0 as long as there are
         too few bars for the rule.
+
+        Numba uses one thread here, whatever the engine uses, so that the order of a sum cannot
+        change a signal. Threads that a strategy starts by other means are its own business.
         """
 
 
+class Audit(StrEnum):
+    """What is known about looking ahead in the signals behind a result."""
+
+    UNCHECKED = "unchecked"
+    """Nobody has looked. The result may come from the future."""
+    UNCHECKABLE = "uncheckable"
+    """The signals came without the rule that made them, so nobody can look."""
+
+
 @dataclass(frozen=True)
-class FixedSignals:
-    """Signals that were computed elsewhere, one row for each variant."""
+class UnauditedSignals:
+    """Signals without a rule, one row for each variant. For tests and known answers.
+
+    Nothing can show whether they were made with knowledge of the future. Results from them are
+    marked, and are no evidence for any skill.
+    """
 
     values: Floats
-    name: str = "fixed"
+    name: str = "unaudited"
 
     @property
     def variants(self) -> int:
@@ -66,8 +87,8 @@ class Metrics:
 
     log_growth: Floats
     """Logarithm of the final capital divided by the first one; minus infinity if all is lost."""
-    annual_return: Floats
-    """The constant yearly return with the same final capital."""
+    annual_log_growth: Floats
+    """The same for one year at the same pace."""
     annual_volatility: Floats
     """Standard deviation of the returns per bar, times the root of the bars per year."""
     sharpe: Floats
@@ -89,6 +110,11 @@ class Metrics:
         """Final capital divided by the first one, minus 1."""
         return _grown(self.log_growth)
 
+    @property
+    def annual_return(self) -> Floats:
+        """The constant yearly return with the same final capital."""
+        return _grown(self.annual_log_growth)
+
 
 @dataclass(frozen=True, eq=False)
 class Results:
@@ -99,6 +125,8 @@ class Results:
     bars: int
     """Bars during which a position could be held: one less than the market has."""
     bars_per_year: float
+    audit: Audit
+    """Whether the signals were checked for looking ahead. The engine itself cannot do that."""
     costs: CostModel
     """The costs that were charged. If `costs.is_free`, say so next to every figure."""
     metrics: Metrics
@@ -123,7 +151,9 @@ def backtest(
         parts = []
         for first in range(0, strategy.variants, size):
             last = min(first + size, strategy.variants)
-            signals = _checked(strategy.signals(bars, first, last), last - first, len(bars))
+            with thread_limit(1):
+                rows = strategy.signals(bars, first, last)
+            signals = _checked(rows, last - first, len(bars))
             parts.append(_measured(signals, returns, rates, market.bars_per_year, first))
     if not parts:
         raise StrategyError(f"The strategy {strategy.name} has no variants")
@@ -132,6 +162,7 @@ def backtest(
         strategy=strategy.name,
         bars=len(returns),
         bars_per_year=market.bars_per_year,
+        audit=(Audit.UNCHECKABLE if isinstance(strategy, UnauditedSignals) else Audit.UNCHECKED),
         costs=costs,
         metrics=Metrics(
             **{
@@ -174,15 +205,15 @@ def _measured(
     n = len(returns)
     # Of one bar alone the spread is unknown, and there is no Sharpe ratio.
     deviation = np.sqrt(squares / (n - 1)) if n > 1 else np.full(len(sums), np.nan)
-    varies = deviation > STEADY * np.abs(mean)
+    varies = deviation > ROUNDING * (1 + np.abs(mean))
     ratio = np.divide(mean, deviation, out=np.full(len(sums), np.nan), where=varies)
     return Metrics(
         log_growth=growth.copy(),
-        annual_return=_grown(growth * bars_per_year / n),
+        annual_log_growth=growth / n * bars_per_year,
         annual_volatility=deviation * np.sqrt(bars_per_year),
         sharpe=ratio * np.sqrt(bars_per_year),
-        max_drawdown=drawdown.copy(),
-        annual_turnover=turnover * bars_per_year / n,
+        max_drawdown=-np.expm1(drawdown),
+        annual_turnover=turnover / n * bars_per_year,
         exposure=exposure / n,
         costs=costs.copy(),
         ruined=ruined > 0,
@@ -200,7 +231,8 @@ def _run(signals: Floats, returns: Floats, rates: Floats) -> tuple[Floats, Ints]
     wrong = np.full(variants, -1)
     for v in prange(variants):
         growth, mean, squares = 0.0, 0.0, 0.0
-        level, deepest = 1.0, 1.0  # Capital divided by its peak so far, and the lowest such value.
+        # Logarithm of the capital divided by its peak so far, and the lowest such value.
+        level, deepest = 0.0, 0.0
         turnover, exposure, costs = 0.0, 0.0, 0.0
         position = 0.0
         ruined = False
@@ -222,8 +254,9 @@ def _run(signals: Floats, returns: Floats, rates: Floats) -> tuple[Floats, Ints]
                 if net <= -1.0:
                     net = -1.0
                     ruined = True
-                growth += np.log1p(net)
-                level = min(level * (1.0 + net), 1.0)
+                step = np.log1p(net)
+                growth += step
+                level = min(level + step, 0.0)
                 deepest = min(deepest, level)
             away = net - mean
             mean += away / (t + 1)
@@ -233,7 +266,7 @@ def _run(signals: Floats, returns: Floats, rates: Floats) -> tuple[Floats, Ints]
         sums[v, 0] = growth
         sums[v, 1] = mean
         sums[v, 2] = squares
-        sums[v, 3] = 1.0 - deepest
+        sums[v, 3] = deepest
         sums[v, 4] = turnover
         sums[v, 5] = exposure
         sums[v, 6] = costs
