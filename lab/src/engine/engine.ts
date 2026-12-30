@@ -11,6 +11,9 @@ export const GROUPS = 64;
 const VOLATILITY_BARS = 20;
 /** A result that varies less than this is taken as steady, and has no Sharpe ratio. */
 export const STEADY = 1e-14;
+/** If a bar leaves no more than this part of the capital, all of it counts as lost. Next to nothing
+ * the rounding of a return would decide whether something is left. */
+export const RUIN = 1e-6;
 
 export const FREE: Costs = { fee: 0, spread: 0, slippage: 0 };
 
@@ -88,7 +91,7 @@ export function measured(
       exposure += Math.abs(position);
       paid += cost;
       earned = position * returns[from + t]! - cost;
-      if (earned <= -1) {
+      if (earned <= RUIN - 1) {
         earned = -1;
         ruined = true;
       }
@@ -136,7 +139,7 @@ function isRuined(signals: Float64Array, returns: Float64Array, rates: Float64Ar
   let position = 0;
   for (let t = 0; t < end; t++) {
     const wanted = signals[t]!;
-    if (wanted * returns[t]! - Math.abs(wanted - position) * rates[t]! <= -1) return true;
+    if (wanted * returns[t]! - Math.abs(wanted - position) * rates[t]! <= RUIN - 1) return true;
     position = wanted;
   }
   return false;
@@ -153,7 +156,7 @@ export function finalCapital(
   for (let t = from; t < returns.length; t++) {
     const wanted = signals[t]!;
     const net = wanted * returns[t]! - Math.abs(wanted - position) * rates[t]!;
-    if (net <= -1) return 0;
+    if (net <= RUIN - 1) return 0;
     position = wanted;
     capital *= 1 + net;
   }
