@@ -22,6 +22,13 @@ Small choices that are cheap to reverse. Larger ones are in [docs/adr](adr).
 | 2026-12-30 | The detector uses one strategy object for all runs, short series first | The engine does the same, so a rule that remembers earlier calls shows itself |
 | 2026-12-30 | The best answer of the detector is `nothing-found` | It cannot prove that there is no leak |
 | 2026-12-30 | `fluke check` runs the file without a sandbox and says so | Python has no reliable sandbox, and a weak one would promise too much |
+| 2026-12-30 | A verdict against luck needs both the reality check and the deflated Sharpe ratio | The first one is close to its level, the second one strict. The price is shown as the detection rate of each |
+| 2026-12-30 | The probability of overfitting is shown and does not decide | Its own paper says that it is high if all variants are equally good |
+| 2026-12-30 | The corrections are applied in the order look-ahead, costs, trials, new data | The order changes the shares. The reasons are in [verdict](methods/verdict.md#the-steps) |
+| 2026-12-30 | `Evidence` checks itself when it is made | A verdict cannot be asked for without the checks, and the type checker sees it, too |
+| 2026-12-30 | Trials that are in the ledger but not shown count in proportion | Whoever hands in only the best of many must not gain by it |
+| 2026-12-30 | Less than 500 returns give no verdict | The error rates were not measured for less |
+| 2026-12-30 | The design of the error-rate study was committed before its main run | Nothing can be tuned to the result, and everybody can check it |
 | 2026-12-30 | Synthetic markets have no drift | Without it, "no signal" means that no rule can expect to earn anything, also one that is always long |
 | 2026-12-30 | Slippage uses the volatility of the last 20 returns | It has to be known at the trade, and one month of daily bars is a common length |
 | 2026-12-30 | Prices of real markets cannot be stored inside of a Git repository | A rule that the code enforces is not forgotten |

@@ -20,7 +20,7 @@ Use one ledger for everything that belongs to the same question.
 ## Rules
 
 1. `backtest` writes the variants first and computes afterwards. The entry is on the disk before the first result exists.
-2. `backtest` is the only public function that gives results, and it does not work without a ledger. A test goes through all public functions of the package.
+2. `backtest` and `open_final_period` are the only public functions that give results, and they do not work without a ledger. A test goes through all public functions of the package.
 3. Signals that are refused as invalid are no trial, because nothing was learned from them. Buy-and-hold is a yardstick and no trial.
 
 ## What counts as one trial
@@ -35,9 +35,13 @@ A variant is known by a checksum of its signals, together with a checksum of the
 | The same rule in another market | again |
 | The same rule over some bars more or less | again |
 
-`Results.trials` counts all markets of the study, `trials_in_market` only this one. If the best result was picked from several markets, or if the period was changed on the way, the first number is the right one. Trials that resemble each other are not independent; a later step estimates how many there really were.
+`Results.trials` counts all markets of the study, `trials_in_market` only this one. If the best result was picked from several markets, or if the period was changed on the way, the first number is the right one. Trials that resemble each other are not independent; the [statistics](statistics.md#how-many-independent-trials-there-were) estimate how many there were.
 
 If somebody tries several costs and shows the best result, the ledger does not count this, but the costs are in the entries.
+
+## The final period
+
+`open_final_period` measures one chosen variant in bars that were kept back. The ledger notes the time before anything is computed. This is no trial, because nothing is chosen from it. The ledger also knows how often a final period was opened before, and the [verdict](verdict.md) says so.
 
 ## When something goes wrong
 
