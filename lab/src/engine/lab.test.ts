@@ -262,3 +262,13 @@ test("rules have one name for each setting", () => {
   const rules: Rule[] = [HONEST, PEEK, ...MOMENTUM, { family: "breakouts", bars: 1 }, { family: "band-reversal", bars: 5, width: 1.5 }];
   expect(new Set(rules.map(ruleKey)).size).toBe(rules.length);
 });
+
+test("settings that give the same signals at every bar are one try", async () => {
+  const { lab, study, market } = start();
+  const tries = async (bars: number, width: number) => {
+    await lab.run({ study, market: market.id, rules: [{ family: "band-reversal", bars, width }], costs: COSTS }, pulse);
+    return lab.count(study, market.id).trials;
+  };
+  // The last of 5 closes is never more than 2 standard deviations from their mean, so neither ever trades.
+  expect([await tries(20, 1), await tries(5, 2), await tries(5, 2.5), await tries(20, 1.5)]).toEqual([1, 2, 2, 3]);
+});
