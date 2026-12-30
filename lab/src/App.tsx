@@ -59,7 +59,9 @@ export function App({ lab }: { readonly lab: Lab }) {
     if (!moved.current) return;
     moved.current = false;
     scrollTo(0, 0);
-    (main.current?.querySelector<HTMLElement>("[data-title]") ?? main.current)?.focus({ preventScroll: true });
+    // While a place is loading its heading is hidden. The next heading then takes the focus from here.
+    main.current?.focus({ preventScroll: true });
+    main.current?.querySelector<HTMLElement>("[data-title]")?.focus({ preventScroll: true });
   }, [route]);
 
   const go = useCallback((place: PlaceName, query: Readonly<Record<string, string>> = {}) => {

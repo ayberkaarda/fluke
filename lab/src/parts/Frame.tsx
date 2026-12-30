@@ -87,7 +87,8 @@ export function Title({ children, className }: { readonly children: React.ReactN
   const heading = useRef<HTMLHeadingElement>(null);
   // If the button that led here has gone with the old view, its focus would be lost.
   useEffect(() => {
-    if (touched.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+    const { activeElement, body } = document;
+    if (touched.current && (activeElement === body || activeElement?.id === "main")) heading.current?.focus({ preventScroll: true });
   }, [touched]);
   return (
     <h1 ref={heading} tabIndex={-1} className={className} data-title="">
