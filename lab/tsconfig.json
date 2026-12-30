@@ -19,5 +19,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src", "e2e", "parity", "standin", "*.ts", "*.js"]
+  "include": ["src", "e2e", "parity", "site", "standin", "*.ts", "*.js"]
 }

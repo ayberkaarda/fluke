@@ -314,6 +314,7 @@ export const tr: Messages = {
   "cast.legendOpinion": "Çizgi: görüş yok. Üçgen: görüş; dolu doğru, boş yanlış.",
   "cast.shown": "Hafta {a} ile {b} arası",
   "cast.far.in": "Ne kadar: evet.",
+  "cast.far.almost": "Ne kadar: neredeyse.",
   "cast.far.under": "Ne kadar: dediği kadar emin değil.",
   "cast.far.over": "Ne kadar: fazla temkinli.",
   "cast.far.unknown": "Ne kadar: ölçülmedi.",
@@ -348,6 +349,12 @@ export const tr: Messages = {
   "cast.does": "100’de 90, gerçekten 90 mı?",
   "cast.goal": "Sarı alan hedef: 88 ile 92 arası.",
   "cast.all.in": "Bütün haftalar toplamında evet.",
+  "cast.almost.under":
+    "Bütün haftalar toplamında neredeyse: Aralıklar söz verilenden biraz daha seyrek tuttu. En belirgini: {n} yerine {k} kez.",
+  "cast.almost.over":
+    "Bütün haftalar toplamında neredeyse: Aralıklar söz verilenden biraz daha sık tuttu. En belirgini: {n} yerine {k} kez.",
+  "cast.almost.both":
+    "Bütün haftalar toplamında neredeyse: Kimi aralık söz verilenden daha seyrek, kimi daha sık tuttu. En belirgini: {n} yerine {k} kez.",
   "cast.all.under": "Bütün haftalar toplamında hayır: Model fazla söz verdi.",
   "cast.all.over":
     "Bütün haftalar toplamında hayır: Model söz verdiğinden fazlasını tuttu, yani aralıkları fazla geniş.",

@@ -86,8 +86,13 @@ test("a forecast that was read outlives a new start of the worker", async ({ pag
 test("the headlines of the forecast follow its numbers", async ({ page }) => {
   await page.goto("./standin.html#forecast");
   await expect(heading(page)).toHaveText("How far: yes. Which way: rarely.");
-  await expect(page.locator(".low")).toContainText("Over all weeks, yes.");
+  await expect(page.locator(".low")).toContainText("Over all weeks, yes. Yellow is the goal");
   await expect(page.locator(".low")).toContainText("With an opinion it was right more often");
+  await page.goto("./standin.html?forecast=uneven#forecast");
+  await expect(heading(page)).toHaveText("How far: almost. Which way: rarely.");
+  await expect(page.locator(".low")).toContainText(
+    "Over all weeks, yes. By kind of week, these miss the goal: calm weeks 85.6%, stormy weeks 92.2%.",
+  );
   await page.goto("./standin.html?forecast=weak#forecast");
   await expect(heading(page)).toHaveText("How far: less sure than it says. Which way: no clear advantage over a coin.");
   await expect(page.locator(".facts")).toContainText("not clearly more than half");
