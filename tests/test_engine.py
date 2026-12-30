@@ -84,7 +84,11 @@ def test_agrees_with_the_plain_engine(
     )
     for field in fields(Metrics):
         value, expected = getattr(fast, field.name)[0], getattr(plain, field.name)
-        assert value == pytest.approx(expected, rel=1e-8, abs=1e-9, nan_ok=True), field.name
+        near = 1e-9
+        if field.name == "sharpe" and plain.annual_volatility > 0:
+            # Returns are exact to 1e-16 only, and a tiny deviation makes this error large.
+            near += 1e-15 * bars_per_year / plain.annual_volatility
+        assert value == pytest.approx(expected, rel=1e-8, abs=near, nan_ok=True), field.name
 
 
 @pytest.mark.parametrize("weather", list(Weather))
@@ -332,12 +336,14 @@ def test_a_strategy_sees_bars_only_and_cannot_change_them() -> None:
 def test_the_engine_offers_nothing_that_takes_positions() -> None:
     assert set(fluke.engine.__all__) == {
         "CostModel",
+        "FinalResults",
         "Audit",
         "Metrics",
         "Results",
         "Strategy",
         "StrategyError",
         "backtest",
+        "open_final_period",
     }
 
 

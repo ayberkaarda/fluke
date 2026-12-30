@@ -17,7 +17,14 @@ import numpy as np
 from fluke.compiled import Floats
 from fluke.data.bars import Bars
 from fluke.data.futures import Future, with_future
-from fluke.engine.run import BLOCK_BYTES, Strategy, StrategyError, checked_signals
+from fluke.engine.run import (
+    BLOCK_BYTES,
+    Strategy,
+    StrategyError,
+    checked_signals,
+    checksums,
+)
+from fluke.honesty.identity import strategy_key
 
 TOLERANCE: Final = 1e-9
 """Smaller changes are taken as rounding. Filters round differently for another length."""
@@ -58,6 +65,13 @@ class LeakReport:
 
     outcome: Outcome
     strategy: str
+    strategy_key: str
+    """Checksum of the code and the settings."""
+    market_key: str
+    """Checksum of the prices."""
+    trial_keys: tuple[bytes, ...]
+    """Checksum of the signals of each variant. With the two above, the report belongs to exactly
+    one strategy with its settings in one market."""
     variants: int
     bars: int
     runs: int
@@ -84,6 +98,7 @@ def look_for_leaks(strategy: Strategy, bars: Bars, *, cuts: int = 50, seed: int 
     leaks: list[Leak] = []
     runs = skipped = changes = 0
     repeatable = True
+    identity, keys = strategy_key(strategy), list[bytes]()
     with redirect_stdout(io.StringIO()):
         for first in range(0, strategy.variants, size):
             last = min(first + size, strategy.variants)
@@ -96,6 +111,7 @@ def look_for_leaks(strategy: Strategy, bars: Bars, *, cuts: int = 50, seed: int 
                 except StrategyError:
                     skipped += 1
             full = _run(strategy, bars, first, last)
+            keys += checksums(full)
             if not short:
                 raise StrategyError(
                     f"The strategy {strategy.name} works with all {len(bars)} bars only, so the "
@@ -118,6 +134,9 @@ def look_for_leaks(strategy: Strategy, bars: Bars, *, cuts: int = 50, seed: int 
     return LeakReport(
         outcome=outcome if repeatable else Outcome.UNREPEATABLE,
         strategy=strategy.name,
+        strategy_key=identity,
+        market_key=bars.fingerprint(),
+        trial_keys=tuple(keys),
         variants=strategy.variants,
         bars=len(bars),
         runs=runs,

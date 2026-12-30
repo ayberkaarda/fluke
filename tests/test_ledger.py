@@ -42,10 +42,10 @@ def test_a_variant_is_on_the_disk_before_its_result(
     measure = fluke.engine.run._measured
     counted = []
 
-    def measured(signals: Floats, returns: Floats, rates: Floats, per_year: float) -> Metrics:
+    def measured(*arguments: Floats, keep: bool = False) -> tuple[Metrics, Floats]:
         # Another reader sees the entry, so it is not only in the memory of this one.
-        counted.append((len(signals), Ledger(file).trials()))
-        return measure(signals, returns, rates, per_year)
+        counted.append((len(arguments[0]), Ledger(file).trials()))
+        return measure(*arguments, keep=keep)  # type: ignore[arg-type]
 
     monkeypatch.setattr("fluke.engine.run._measured", measured)
     monkeypatch.setattr("fluke.engine.run.BLOCK_BYTES", 8 * 50 * 4)
@@ -64,8 +64,8 @@ from fluke.honesty.ledger import Ledger
 from fluke.strategies import CoinFlips
 from tests.worlds import COSTS, from_closes
 measure = run._measured
-run._measured = lambda signals, *rest: (
-    os._exit(9) if len(signals) == 3 else measure(signals, *rest)
+run._measured = lambda signals, *rest, **more: (
+    os._exit(9) if len(signals) == 3 else measure(signals, *rest, **more)
 )
 run.backtest(from_closes(1, 2, 3, 2), CoinFlips(3, 1, 0), COSTS, Ledger(Path(sys.argv[1])))
 """
@@ -88,10 +88,10 @@ def test_no_public_way_to_a_result_goes_around_the_ledger(file: Path) -> None:
             if name.startswith("_") or not inspect.isfunction(value):
                 continue
             signature = inspect.signature(value)
-            if re.search(r"\b(Metrics|Results)\b", str(signature.return_annotation)):
+            if re.search(r"\b(Metrics|Results|FinalResults)\b", str(signature.return_annotation)):
                 givers.add(value.__name__)
                 assert signature.parameters["ledger"].default is inspect.Parameter.empty
-    assert givers == {"backtest"}
+    assert givers == {"backtest", "open_final_period"}
 
 
 def test_without_a_working_ledger_there_is_no_result(file: Path) -> None:

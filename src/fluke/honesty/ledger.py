@@ -50,6 +50,17 @@ class Entry:
     """Checksum of this entry and, through it, of all entries before."""
 
 
+@dataclass(frozen=True)
+class Opening:
+    """When the final period of a study was looked at."""
+
+    number: int
+    """The entry in the ledger."""
+    opened: datetime
+    earlier: int
+    """How often this study had opened a final period before. Only the first time it is new."""
+
+
 class Ledger:
     """The ledger of one study. Use one for everything that belongs to the same question."""
 
@@ -60,6 +71,7 @@ class Ledger:
         self._last = 0
         self._digest = bytes(KEY_BYTES)
         self._seen: dict[str, set[bytes]] = {}
+        self._openings = 0
         self._refresh()
 
     @classmethod
@@ -105,18 +117,32 @@ class Ledger:
         """
         if not trials or any(len(key) != KEY_BYTES for key in trials):
             raise ValueError("An entry needs a checksum of 32 bytes for each variant")
+        about = {"strategy": strategy, "first": first, "costs": costs}
+        return self._write(market, market_key, about, b"".join(trials))[0]
+
+    def open_final(self, *, market: str, market_key: str, strategy: str, variant: int) -> Opening:
+        """Note that the final period is looked at now. This is no new trial.
+
+        When this returns, the entry is on the disk.
+        """
+        about = {"strategy": strategy, "variant": variant, "final": True}
+        entry, written, openings = self._write(market, market_key, about, b"")
+        return Opening(entry.number, written, openings - 1)
+
+    def _write(
+        self, market: str, market_key: str, about: dict[str, object], blob: bytes
+    ) -> tuple[Entry, datetime, int]:
+        """Add an entry. Returns it with its time and the number of openings so far."""
+        written = datetime.now(UTC).replace(microsecond=0)
         facts = json.dumps(
             {
-                "written": datetime.now(UTC).isoformat(timespec="seconds"),
+                "written": written.isoformat(),
                 "version": __version__,
                 "market": market,
                 "market_key": market_key,
-                "strategy": strategy,
-                "first": first,
-                "costs": costs,
+                **about,
             }
         )
-        blob = b"".join(trials)
         with self._lock, self._open() as connection:
             # From here on no other program can write, so the last entry stays the last one.
             connection.execute("BEGIN IMMEDIATE")
@@ -127,7 +153,7 @@ class Ledger:
             )
             connection.execute("COMMIT")
             self._add(number, facts, blob, digest)
-        return Entry(number, digest.hex())
+            return Entry(number, digest.hex()), written, self._openings
 
     def trials(self, market_key: str | None = None) -> int:
         """How many different variants were tested, in one market or in all of them.
@@ -139,6 +165,11 @@ class Ledger:
         if market_key is not None:
             return len(self._seen.get(market_key, ()))
         return sum(len(keys) for keys in self._seen.values())
+
+    def knows(self, market_key: str, trials: Sequence[bytes]) -> bool:
+        """Whether all of these variants were written down for this market."""
+        self._refresh()
+        return self._seen.get(market_key, set()).issuperset(trials)
 
     def _refresh(self) -> None:
         with self._lock, self._open() as connection:
@@ -201,7 +232,9 @@ class Ledger:
             raise self._damaged("the last entries are missing")
 
     def _add(self, number: int, facts: str, blob: bytes, digest: bytes) -> None:
-        keys = self._seen.setdefault(json.loads(facts)["market_key"], set())
+        about = json.loads(facts)
+        self._openings += about.get("final", False)
+        keys = self._seen.setdefault(about["market_key"], set())
         keys.update(blob[i : i + KEY_BYTES] for i in range(0, len(blob), KEY_BYTES))
         self._last, self._digest = number, digest
 
