@@ -76,7 +76,10 @@ export function connect(): Engine {
     readCsv: async (file, name, options) => {
       if (file.size > LIMITS.csvBytes)
         return { kind: "refused", problems: [{ line: null, code: "file-too-large", number: LIMITS.csvBytes }], more: 0 };
-      return ask("readCsv", [new Uint8Array(await file.arrayBuffer()), name], options);
+      const content = await file.arrayBuffer().catch((error: unknown) => {
+        throw new EngineError("failed", `The file cannot be read: ${String(error)}`);
+      });
+      return ask("readCsv", [new Uint8Array(content), name], options);
     },
     run: (request, options) => ask("run", [request], options),
     race: (request, options) => ask("race", [request], options),
