@@ -1,6 +1,8 @@
 """The command line."""
 
+import importlib
 import os
+import sys
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +21,8 @@ from fluke.engine import CostModel
 from fluke.honesty.leakage import CUTS, LeakReport, Outcome, look_for_leaks
 from fluke.honesty.ledger import Ledger
 from fluke.honesty.verdict import Estimate, NoVerdict, Verdict, audit
+from fluke.race import Race
+from fluke.race import race as run_race
 from fluke.strategies.user import load_strategy
 
 SHOWN: Final = 10
@@ -339,6 +343,92 @@ def _told(verdict: Verdict) -> str:
         if verdict.disagreement:
             lines.append("  The methods disagree.")
     return "\n".join(lines)
+
+
+@app.command("race")
+def race(
+    market: Annotated[
+        Path | None,
+        typer.Option(
+            exists=True,
+            dir_okay=False,
+            help="Prices that `fluke data` kept. Without it a synthetic market is made.",
+        ),
+    ] = None,
+    rules: Annotated[int, typer.Option(min=2, max=10_000)] = 1000,
+    new: Annotated[int, typer.Option(help="Bars at the end that the rules see last.")] = 250,
+    seed: Annotated[int, typer.Option(min=0, help="Another one gives another race.")] = 0,
+    fee: float = 0.0005,
+    spread: float = 0.0005,
+    slippage: float = 0.05,
+    json: Annotated[bool, typer.Option("--json", help="Print everything as JSON.")] = False,
+) -> None:
+    """Let 1,000 rules toss a coin, pick the best one, and show it new bars.
+
+    The winner looks like skill, and nothing about it is. The race belongs to no study and is in no
+    ledger that is kept. This is not investment advice.
+    """
+    try:
+        if market is None:
+            made = make_market(World(weather=Weather.CLUSTERS, bars=751 + new, seed=seed))
+        else:
+            made = store.load(market)
+        costs = CostModel(fee=fee, spread=spread, slippage=slippage)
+        result = run_race(made, rules, new, costs, seed)
+    except ValidationError as error:
+        raise _fail(ValueError(error.errors()[0]["msg"])) from error
+    except ValueError as error:
+        raise _fail(error) from error
+    typer.echo(result.model_dump_json(indent=2) if json else _raced(result))
+
+
+def _raced(result: Race) -> str:
+    old, new, verdict = result.old, result.new, result.verdict
+    lines = [
+        f"{result.rules:,} rules toss a coin in {result.market}.",
+        "Annual Sharpe ratios after costs:",
+        f"  {'':24}{'rule ' + str(result.winner):>12}{'place':>8}{'best':>8}{'middle':>8}",
+    ]
+    lines += [
+        f"  {name + f', {period.bars:,} bars':24}{period.winner:12.2f}{period.place:8,}"
+        f"{period.best:8.2f}{period.middle:8.2f}"
+        for name, period in (("search", old), ("new data", new))
+    ]
+    lines.append(f"Verdict on the winner: {verdict.conclusion}")
+    lines.append("It tossed a coin, so whatever it reached is luck, or the trend of the market.")
+    return "\n".join(lines)
+
+
+STUDIES: Final = {
+    "error-rates": "how often the verdict is wrong, and how often it finds a real edge",
+    "leaks": "how often the look-ahead detector is right",
+    "industries": "well-known rules on real returns of US industries, beside worlds of luck",
+}
+
+
+@app.command("study", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def study(context: typer.Context, name: Annotated[str, typer.Argument()] = "") -> None:
+    """Run one of the published studies again. Without a name, list them.
+
+    A study may take hours. It runs below normal priority, waits while a game runs, and goes on
+    where it was stopped. What follows the name goes to the study, for example `--show`.
+    The studies are in the repository of Fluke and not in the installed package.
+    """
+    if not name:
+        typer.echo("\n".join(f"{key:12} {what}" for key, what in STUDIES.items()))
+        return
+    if name not in STUDIES:
+        raise _fail(ValueError(f"There is no study {name}. There are {', '.join(STUDIES)}"))
+    root = Path(__file__).parents[2]
+    if not (root / "studies" / "runner.py").is_file():
+        raise _fail(ValueError("The studies need a copy of the repository, with `uv sync`"))
+    before = sys.argv, sys.path.copy()
+    sys.argv = [f"fluke study {name}", *context.args]
+    sys.path.insert(0, str(root))  # The programs that do the work get it as well.
+    try:
+        importlib.import_module(f"studies.{name.replace('-', '_')}").main()
+    finally:
+        sys.argv, sys.path[:] = before
 
 
 @app.command("bench")
