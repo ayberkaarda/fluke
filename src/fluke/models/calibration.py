@@ -114,7 +114,7 @@ def _share_nearby(scores: Floats, rose: Floats, neighbours: int, known: int) -> 
             continue
         wanted = min(neighbours, have)
         distance = np.abs(sorted_scores[:have] - scores[t])
-        limit = np.sort(distance)[wanted - 1]
+        limit = np.partition(distance, wanted - 1)[wanted - 1]
         rises, taken, last = 0.0, 0, 0
         for i in range(have):
             if distance[i] < limit:

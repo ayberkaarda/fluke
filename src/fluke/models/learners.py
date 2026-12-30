@@ -70,7 +70,10 @@ def boosted(
         trees = _best_count(given, past, labels, horizon, embargo)
     if trees == 0:
         return np.full(len(now), labels.mean()), 0
-    model = lgb.train(given, lgb.Dataset(past, labels, params=given), trees)
+    # Otherwise LightGBM writes the model to a text and reads it back.
+    model = lgb.train(
+        given, lgb.Dataset(past, labels, params=given), trees, keep_training_booster=True
+    )
     return np.asarray(model.predict(now, num_threads=1), dtype=np.float64), trees
 
 
@@ -90,6 +93,7 @@ def _best_count(
             valid_sets=[test],
             valid_names=["test"],
             callbacks=[lgb.record_evaluation(seen)],
+            keep_training_booster=True,
         )
         mean = np.full(len(split.test), labels[split.train].mean())
         first = loss(settings["objective"], labels[split.test], mean).mean()
