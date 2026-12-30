@@ -6,7 +6,7 @@ because LightGBM 4.7.0 can write outside its memory when it reads a crafted one.
 Everything uses one thread. The order of a sum over several threads depends on their number.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import cache
 from typing import Any, Final
@@ -17,14 +17,16 @@ from scipy.optimize import nnls
 from sklearn.linear_model import LogisticRegression
 from threadpoolctl import ThreadpoolController  # type: ignore[import-untyped]
 
-from fluke.compiled import Floats
-from fluke.validate import purged_folds
+from fluke.compiled import Floats, Ints
+from fluke.validate import forward_folds
+
+type Score = Callable[[Ints, Floats], float]
+"""The mean loss of forecasts for the rows with these numbers, as the forecasts will be used."""
 
 FOLDS: Final = 5
 MOST_TREES: Final = 200
 PENALTY: Final = 100.0
 """How strongly the logistic regression is pulled towards no opinion."""
-METRICS: Final = {"gamma": "gamma", "binary": "binary_logloss"}
 SETTINGS: Final[dict[str, Any]] = {
     "learning_rate": 0.05,
     "num_leaves": 4,
@@ -58,16 +60,15 @@ def boosted(
     *,
     horizon: int,
     embargo: int,
-    trees: int | None = None,
+    score: Score,
 ) -> tuple[Floats, int]:
     """Learn from the past and forecast. Returns the number of trees as well.
 
-    Unless it is given, the number is the one with the smallest loss in purged folds of the past. It
-    can be 0, and then the forecast is the mean of the labels.
+    The number is the one with the best score in folds of the past that only look forward. It can be
+    0, and then the forecast is the mean of the labels.
     """
-    given = SETTINGS | {"objective": objective, "metric": METRICS[objective]}
-    if trees is None:
-        trees = _best_count(given, past, labels, horizon, embargo)
+    given = SETTINGS | {"objective": objective, "metric": "None"}
+    trees = _best_count(given, past, labels, horizon, embargo, score)
     if trees == 0:
         return np.full(len(now), labels.mean()), 0
     # Otherwise LightGBM writes the model to a text and reads it back.
@@ -78,37 +79,50 @@ def boosted(
 
 
 def _best_count(
-    settings: dict[str, Any], past: Floats, labels: Floats, horizon: int, embargo: int
+    settings: dict[str, Any],
+    past: Floats,
+    labels: Floats,
+    horizon: int,
+    embargo: int,
+    score: Score,
 ) -> int:
-    """How many trees do best in folds that know nothing about the labels they are tested on."""
+    """How many trees do best on later rows that they know nothing about."""
     total = np.zeros(MOST_TREES + 1)
-    for split in purged_folds(len(past), FOLDS, horizon=horizon, embargo=embargo):
+    for split in forward_folds(len(past), FOLDS, horizon=horizon, embargo=embargo):
         learn = lgb.Dataset(past[split.train], labels[split.train], params=settings)
         test = lgb.Dataset(past[split.test], labels[split.test], reference=learn, params=settings)
-        seen: dict[str, Any] = {}
+        first = score(split.test, np.full(len(split.test), labels[split.train].mean()))
+        losses = [first]
+
+        def judge(
+            said: Floats,
+            _: lgb.Dataset,
+            rows: Ints = split.test,
+            losses: list[float] = losses,
+        ) -> tuple[str, float, bool]:
+            losses.append(score(rows, said))
+            return "loss", losses[-1], False
+
         lgb.train(
             settings,
             learn,
             MOST_TREES,
             valid_sets=[test],
-            valid_names=["test"],
-            callbacks=[lgb.record_evaluation(seen)],
+            feval=judge,
             keep_training_booster=True,
         )
-        mean = np.full(len(split.test), labels[split.train].mean())
-        first = loss(settings["objective"], labels[split.test], mean).mean()
-        total += len(split.test) * np.array([first, *seen["test"][settings["metric"]]])
+        total += len(split.test) * np.array(losses)
     return int(np.argmin(total))
 
 
-def loss(objective: str, labels: Floats, forecasts: Floats) -> Floats:
-    """What the trees make small, for each label: the likelihood of a size or of a chance."""
-    result: Floats
-    if objective == "gamma":
-        result = labels / forecasts + np.log(forecasts)
-    else:
-        result = -np.where(labels > 0, np.log(forecasts), np.log1p(-forecasts))
-    return result
+def likelihood(labels: Floats) -> Score:
+    """The score of a chance: minus the logarithm of the chance of what came."""
+
+    def score(rows: Ints, said: Floats) -> float:
+        came = labels[rows] > 0
+        return float(-np.where(came, np.log(said), np.log1p(-said)).mean())
+
+    return score
 
 
 def weighted_regression(past: Floats, labels: Floats, weights: Floats, now: Floats) -> Floats:

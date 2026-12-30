@@ -22,13 +22,18 @@ class Split:
     test: Ints
 
 
-def purged_folds(bars: int, folds: int, *, horizon: int, embargo: int) -> list[Split]:
+def purged_folds(
+    bars: int, folds: int, *, horizon: int, look_back: int, embargo: int
+) -> list[Split]:
     """Cut the bars into blocks, and test on each one what was learned from the others.
 
-    A bar is not learned from if its label shares a return with the label of a tested bar, or if it
-    is one of the `embargo` bars that follow after the last shared return.
+    A bar is not learned from if its label or one of its inputs contains a return of the label of a
+    tested bar. `look_back` is the number of returns that the inputs of a bar are made of. After the
+    last such bar `embargo` more are left out. Inputs that remember everything need `forward_folds`.
     """
     _check(bars, horizon, embargo)
+    if look_back < 0:
+        raise ValueError("Inputs cannot look back less than 0 bars")
     if not 2 <= folds <= bars:
         raise ValueError(f"There can be 2 to {bars} folds, not {folds}")
     every = np.arange(bars)
@@ -37,9 +42,25 @@ def purged_folds(bars: int, folds: int, *, horizon: int, embargo: int) -> list[S
     for first, end in pairwise(borders.tolist()):
         # The labels of the block use the returns from first + 1 to end - 1 + horizon.
         before = every + horizon <= first
-        after = every >= end - 1 + horizon + embargo
+        after = every >= end - 1 + horizon + look_back + embargo
         splits.append(Split(every[before | after], every[first:end]))
     return splits
+
+
+def forward_folds(bars: int, folds: int, *, horizon: int, embargo: int) -> list[Split]:
+    """Test on blocks of the second half, each with what was known before it.
+
+    Nothing that was learned from can contain a tested return, however far the inputs look back.
+    """
+    _check(bars, horizon, embargo)
+    first = bars // 2
+    if not 1 <= folds <= bars - first or first - horizon - embargo < 0:
+        raise ValueError(f"{bars} bars are too few for {folds} folds that only look forward")
+    borders = first + np.arange(folds + 1) * (bars - first) // folds
+    return [
+        Split(np.arange(start - horizon - embargo + 1), np.arange(start, end))
+        for start, end in pairwise(borders.tolist())
+    ]
 
 
 def shuffled_folds(bars: int, folds: int, seed: int) -> list[Split]:

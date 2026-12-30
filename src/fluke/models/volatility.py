@@ -10,7 +10,7 @@ from typing import Final
 
 import numpy as np
 
-from fluke.compiled import Floats, thread_limit
+from fluke.compiled import Floats, Ints, thread_limit
 from fluke.data.bars import Bars, Market
 from fluke.honesty.ledger import Ledger
 from fluke.models.calibration import LEVELS, normal_reach, ranges
@@ -25,7 +25,7 @@ from fluke.models.features import (
     mean_square_so_far,
 )
 from fluke.models.features import regimes as regimes_of
-from fluke.models.learners import boosted, weighted_regression
+from fluke.models.learners import Score, boosted, weighted_regression
 from fluke.models.plan import Plan
 from fluke.validate import walk_forward
 
@@ -41,8 +41,8 @@ class VolatilityModel(StrEnum):
     LAST_VALUE = "last value"
     """What the last bars were, the next ones will be."""
     AVERAGE = "exponential average"
-    HAR = "HAR regression"
-    """A regression on the last day, week and month, after Corsi (2009)."""
+    HAR = "adapted HAR regression"
+    """A regression on the last bar, week and month. The idea is from Corsi (2009)."""
     BOOSTED = "boosted trees"
 
 
@@ -56,8 +56,7 @@ class VolatilityReport:
     outcomes: Floats
     """What it was. NaN at the end, where it is not known yet."""
     losses: Floats
-    """Logarithm of the forecast plus outcome divided by forecast, NaN before the judged bars. A
-    difference of 0.01 means about one per cent."""
+    """Logarithm of the forecast plus outcome divided by forecast, NaN before the judged bars."""
     levels: tuple[float, ...]
     moves: Floats
     """The relative change of the price over the horizon that begins at each bar."""
@@ -145,6 +144,16 @@ def _past_squares(bars: Bars, window: int) -> Floats:
     return mean_square(np.concatenate([[0.0], bars.returns()]), window)
 
 
+def _as_used(outcomes: Floats, unit: Floats, least: Floats) -> Score:
+    """The loss of the forecasts that come out in the end, and not of the multiples behind them."""
+
+    def score(rows: Ints, said: Floats) -> float:
+        forecast = np.maximum(said * unit[rows], least[rows])
+        return float((np.log(forecast) + outcomes[rows] / forecast).mean())
+
+    return score
+
+
 def _all(
     bars: Bars, outcomes: Floats, plan: Plan, make: Features
 ) -> tuple[Floats, tuple[int, ...]]:
@@ -171,6 +180,7 @@ def _all(
             values[now],
             horizon=plan.horizon,
             embargo=plan.embargo,
+            score=_as_used(outcomes[learn], unit[learn], least[learn]),
         )
         trees[now] = ratio * unit[now]
         counts.append(count)
