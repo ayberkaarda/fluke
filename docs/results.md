@@ -14,8 +14,8 @@ Every target of the plan with what was measured, misses included.
 | 90 % intervals of the models, all bars | hold 88 to 92 % | **90.0 %** in each of four kinds of synthetic markets (89.9 to 90.1) | [reached](#models) |
 | The same for each regime | published, no target | 88 to 89 % in calm, 90 to 91 % in usual and 91 to 92 % in stormy times; **84.6 %** in the true storms of one world | [published](#ranges-for-the-move-over-the-next-5-bars) |
 | 10,000 variants over 50,000 bars, 12 threads | at most 10 s | **3.4 s** (2.6 to 4.8) | [reached](#speed-of-the-engine) |
-| Race of 1,000 strategies in the browser | 60 pictures per second on a mid-range laptop | not measured yet | open |
-| First load of the lab | at most 250 KB compressed | not measured yet | open |
+| Race of 1,000 strategies in the browser | 60 pictures per second on a mid-range laptop | **60** on a desktop computer, 55 with a processor slowed down to a quarter; no laptop was tried | [partly](#speed-of-the-lab) |
+| First load of the lab | at most 250 KB compressed | **203 KB**, all files of the site together | [reached](#speed-of-the-lab) |
 
 Then there is a study [on real returns](#well-known-rules-on-real-returns). It has no target. Its verdicts are "not explained by luck alone" for 1926 to 1989, which does not mean that anybody could have earned it, and "consistent with luck" for 1990 to 2026, which does not mean that there is nothing.
 
@@ -36,6 +36,32 @@ Median of five runs, with the fastest and the slowest in brackets. Measured on 3
 - Before there was a ledger, a run took 4.0 s with one thread and 0.94 s with six. More than six threads bring nothing, as the processor has six cores.
 
 Results are the same to the last bit with 1 and 12 threads; a test checks that.
+
+## Speed of the lab
+
+Measured on 30 December 2026 at commit `4b68635`, on the same computer, with the built site in browsers without a window (Chromium 161, Firefox 162).
+
+| Race of 1,000 rules, first 7 seconds | Pictures per second | Pictures that took longer than 25 ms |
+|---|---:|---:|
+| Chromium, 1440 px wide, as dots or as lines | 60 | 0 of 422 each |
+| Firefox, 1440 px wide, as dots or as lines | 64 | 0 of 451 and 0 of 452 |
+| Chromium, processor slowed down 4 times, dots | 55 | 33 of 399 |
+| Chromium, processor slowed down 4 times, lines | 60 | 0 of 423 |
+| Chromium, 390 px wide, processor slowed down 6 times, dots | 53 | 51 of 381 |
+| Chromium, 390 px wide, processor slowed down 6 times, lines | 60 | 0 of 424 |
+
+Each row is a single run. A slowed down processor is no laptop and no phone, so the target is only shown for this computer. Without a window there is no screen that sets the pace, which is why Firefox can be above 60.
+
+How long the engine takes, as the median of five runs of `pnpm --dir lab bench`, in seconds:
+
+| | Chromium | Firefox |
+|---|---:|---:|
+| Race of 1,000 rules over 1,260 returns | 0.16 | 0.16 |
+| Verdict on 84 rules | 0.28 | 0.29 |
+| Verdict on the best of 1,000 rules | 2.71 | 2.50 |
+| Luck of 84 rules in 1,000 markets | 0.67 | 0.61 |
+
+All files of the site have 203 KB compressed, with the font and the forecast. A browser test fails at 250 KB.
 
 ## Look-ahead detector
 

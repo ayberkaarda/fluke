@@ -127,6 +127,11 @@ for (const [locale, headline, ...sentences] of [
     });
   });
 
+/** The engine counts settings with the same signals once. In these prices three narrow bands never trade, so up to
+ * two of the tries that are drawn at random are no new ones. The exact rule has a test of its own in lab.test.ts. */
+const tallied = (page: Page, most: number) =>
+  expect(page.locator(".tally .n b")).toHaveText(new RegExp(`^(${String(most - 2)}|${String(most - 1)}|${String(most)})$`), LONG);
+
 test("own prices lead from a file to a verdict", async ({ page }) => {
   const errors = watch(page);
   await page.goto("./#prices");
@@ -136,7 +141,7 @@ test("own prices lead from a file to a verdict", async ({ page }) => {
   await page.getByRole("link", { name: "Build a rule on them" }).click();
   await page.getByRole("button", { name: "Momentum" }).click();
   await page.getByRole("button", { name: "Try 20 more at random" }).click(LONG);
-  await expect(page.locator(".tally .n b")).toHaveText("21");
+  await tallied(page, 21);
   await page.locator(".beside .main").click();
   await expect(steps(page).nth(0)).toContainText("none found", LONG);
   await steps(page).nth(4).click();
@@ -151,7 +156,7 @@ test("own prices lead from a file to a verdict", async ({ page }) => {
   await page.getByRole("link", { name: "Build a rule on them" }).click();
   await steps(page).nth(0).click();
   await page.getByRole("button", { name: "Try 20 more at random" }).click(LONG);
-  await expect(page.locator(".tally .n b")).toHaveText("41", LONG);
+  await tallied(page, 41);
   await steps(page).nth(0).click();
   await expect(steps(page).nth(0)).toHaveAttribute("aria-current", "step", LONG);
   await steps(page).nth(3).click();
