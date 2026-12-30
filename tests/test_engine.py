@@ -247,6 +247,11 @@ def test_agrees_with_fractions_on_paper() -> None:
     assert metrics.costs[0] == pytest.approx(2.5 / 4, rel=1e-14)
 
 
+def test_no_loss_is_a_plain_zero() -> None:
+    drawdown = backtest(from_closes(1, 2, 3), UnauditedSignals(np.ones(3)), FREE).metrics
+    assert str(drawdown.max_drawdown[0]) == "0.0"
+
+
 def test_the_smallest_loss_is_a_drawdown() -> None:
     fee = CostModel(fee=1e-18, spread=0, slippage=0)
     metrics = backtest(from_closes(5, 5, 5), UnauditedSignals(np.ones(3)), fee).metrics

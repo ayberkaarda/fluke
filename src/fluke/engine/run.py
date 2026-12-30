@@ -212,7 +212,7 @@ def _measured(
         annual_log_growth=growth / n * bars_per_year,
         annual_volatility=deviation * np.sqrt(bars_per_year),
         sharpe=ratio * np.sqrt(bars_per_year),
-        max_drawdown=-np.expm1(drawdown),
+        max_drawdown=0.0 - np.expm1(drawdown),
         annual_turnover=turnover / n * bars_per_year,
         exposure=exposure / n,
         costs=costs.copy(),
