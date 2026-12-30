@@ -1,24 +1,34 @@
 """Synthetic markets whose true answer is known.
 
-The return of a bar is `strength * signal + volatility * noise`. The noise has mean zero and does
-not depend on the signal, so without a planted signal no rule can expect to earn anything, and
-with one the best rule that reads only the signal has exactly the stated Sharpe ratio.
+The return of a bar is `strength * signal + volatility * noise`. The noise has mean zero whatever
+happened before, so without a planted signal no rule can expect to earn anything. Whoever follows
+a planted signal expects the stated Sharpe ratio.
 """
 
+import hashlib
 import math
 from enum import StrEnum
+from functools import cache
 from typing import Final
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
+from scipy import integrate, stats
 
 from fluke.compiled import Floats, kernel
-from fluke.data.bars import Bars, Market, Origin, Times, Truth
+from fluke.data.bars import MAX_PRICE, MIN_PRICE, Bars, Market, Origin, Times, Truth
 
 WARM_UP: Final = 500
 """Bars that are made and thrown away, so that every world starts in its usual state."""
-MAX_SHOCK: Final = 0.5
-"""Shocks are cut at this size on both sides, which keeps their mean at zero and prices positive."""
+MAX_NOISE: Final = 15.0
+"""Noise is cut here on both sides, before it is scaled to the variance 1."""
+MAX_SHOCK: Final = 0.75
+"""Shocks are cut at this size, so that prices stay positive. The limits below make it so rare that
+the stated volatility and Sharpe ratio hold within 1 %."""
+MAX_SCALE: Final = 0.1
+"""The largest volatility of a bar in a storm."""
+MAX_CLUSTERED: Final = 0.02
+"""The largest volatility with clusters, whose storms have no upper limit."""
 FIRST_PRICE: Final = 100.0
 MAX_YEARS: Final = 5_000
 
@@ -44,7 +54,9 @@ class SignalKind(StrEnum):
     REVERSAL = "reversal"
     """The opposite of momentum."""
     HIDDEN = "hidden"
-    """A coin that is thrown again after some bars. It cannot be found in past prices."""
+    """A coin that is thrown again for every bar. Past prices say nothing about it."""
+    PERIODS = "periods"
+    """A coin that counts for some bars. The first returns of a period show it weakly."""
 
 
 class _Settings(BaseModel):
@@ -85,18 +97,17 @@ class World(_Settings):
     seed: int = Field(ge=0, lt=2**63)
     volatility: float = Field(default=0.01, gt=0, le=0.05)
     """Standard deviation of the return of one bar."""
-    bars_per_year: float = Field(default=252.0, gt=0)
+    bars_per_year: float = Field(default=252.0, ge=1, le=1_000_000)
     signal: PlantedSignal | None = None
     garch: Garch = Garch()
     regimes: Regimes = Regimes()
     degrees_of_freedom: float = Field(default=4.0, gt=2, le=100)
-    """Of Student's t distribution. The variance is infinite at 2."""
+    """Of Student's t distribution."""
 
 
 def market(world: World) -> Market:
     """Make the market of a world. The same world always gives the same market."""
-    if world.garch.shock + world.garch.memory >= 1:
-        raise ValueError("The shock and the memory of GARCH must add up to less than 1")
+    _check(world)
     if world.bars / world.bars_per_year > MAX_YEARS:
         raise ValueError(f"The market would last longer than {MAX_YEARS} years")
     # Every part has its own stream, so the noise stays the same when a signal is planted.
@@ -113,7 +124,7 @@ def market(world: World) -> Market:
         if strength >= 1 - MAX_SHOCK:
             raise ValueError("The planted signal is too strong for so few bars per year")
         lookback = planted.bars
-        if planted.kind is SignalKind.HIDDEN:
+        if planted.kind in (SignalKind.HIDDEN, SignalKind.PERIODS):
             throws = coins.integers(0, 2, n // lookback + 1) * 2.0 - 1.0
             coin, lookback = np.repeat(throws, lookback)[:n], 0
         elif planted.kind is SignalKind.REVERSAL:
@@ -121,21 +132,42 @@ def market(world: World) -> Market:
     garch = world.garch if world.weather is Weather.CLUSTERS else Garch(shock=0, memory=0)
     close, signal = _walk(shocks, scale, coin, strength, sign, lookback, garch.shock, garch.memory)
     close, signal = close[WARM_UP:], signal[WARM_UP:]
-    if not close.min() > 1e-300:
-        raise ValueError("The prices of this world fall to zero. Use fewer bars or calmer ones")
+    close = close / close[0] * FIRST_PRICE
+    if not (close.min() > 2 * MIN_PRICE and close.max() < MAX_PRICE / 2):
+        raise ValueError("The prices leave the allowed range. Use fewer bars or calmer ones")
 
     truth = Truth(
         description=world.model_dump_json(),
         sharpe=0.0 if planted is None else planted.sharpe,
         signal=None if planted is None else signal,
     )
+    # The name tells worlds apart that differ in any setting.
+    settings = hashlib.sha256(truth.description.encode()).hexdigest()[:8]
     return Market(
-        name=f"synthetic-{world.weather}-{world.seed}",
-        bars=_with_shape(close / close[0] * FIRST_PRICE, world, shapes),
+        name=f"synthetic-{world.weather}-{world.seed}-{settings}",
+        bars=_with_shape(close, world, shapes),
         bars_per_year=world.bars_per_year,
         origin=Origin(source="synthetic", synthetic=True),
         truth=truth,
     )
+
+
+def _check(world: World) -> None:
+    """Refuse settings for which the stated volatility and Sharpe ratio would not hold."""
+    signal = world.signal
+    if signal is not None and signal.kind is SignalKind.HIDDEN and signal.bars != 1:
+        raise ValueError("A hidden signal is thrown for every bar, so its bars must be 1")
+    if world.weather is Weather.CLUSTERS:
+        shock, memory = world.garch.shock, world.garch.memory
+        if 3 * shock**2 + 2 * shock * memory + memory**2 >= 1:
+            raise ValueError(
+                "GARCH needs 3 shock^2 + 2 shock memory + memory^2 of less than 1, otherwise its "
+                "storms are too wild to state a volatility"
+            )
+        if world.volatility > MAX_CLUSTERED:
+            raise ValueError(f"With clusters the volatility is at most {MAX_CLUSTERED}")
+    if world.weather is Weather.REGIMES and max(_regime_scales(world)) > MAX_SCALE:
+        raise ValueError(f"The volatility in a storm is at most {MAX_SCALE}")
 
 
 def _spawn(seed: int, count: int) -> list[np.random.SeedSequence]:
@@ -144,10 +176,22 @@ def _spawn(seed: int, count: int) -> list[np.random.SeedSequence]:
 
 def _noise(world: World, random: np.random.Generator, n: int) -> Floats:
     """Independent numbers with mean 0 and variance 1."""
-    if world.weather is Weather.HEAVY_TAILS:
-        df = world.degrees_of_freedom
-        return random.standard_t(df, n) * math.sqrt((df - 2) / df)
-    return random.standard_normal(n)
+    if world.weather is not Weather.HEAVY_TAILS:
+        return random.standard_normal(n).clip(-MAX_NOISE, MAX_NOISE)
+    df = world.degrees_of_freedom
+    cut: Floats = random.standard_t(df, n).clip(-MAX_NOISE, MAX_NOISE)
+    return cut / math.sqrt(_cut_variance(df))
+
+
+@cache
+def _cut_variance(df: float) -> float:
+    """The variance of Student's t distribution after the cut at both sides.
+
+    Near 2 degrees of freedom the formula df / (df - 2) of the uncut one is wrong by any factor.
+    """
+    density = stats.t(df).pdf
+    inside = integrate.quad(lambda x: x * x * density(x), 0, MAX_NOISE, epsabs=1e-12)[0]
+    return float(2 * (inside + MAX_NOISE**2 * stats.t(df).sf(MAX_NOISE)))
 
 
 def _scale(world: World, random: np.random.Generator, n: int) -> Floats:
@@ -155,16 +199,25 @@ def _scale(world: World, random: np.random.Generator, n: int) -> Floats:
     if world.weather is not Weather.REGIMES:
         return np.full(n, world.volatility)
     r = world.regimes
-    stormy = _states(random.random(n), 1 / r.calm_bars, 1 / r.stormy_bars)
+    share = r.stormy_bars / (r.calm_bars + r.stormy_bars)
+    # The first state comes from the long-run shares, so every bar has the stated variance.
+    first = 1.0 if random.random() < share else 0.0
+    stormy = _states(random.random(n), first, 1 / r.calm_bars, 1 / r.stormy_bars)
+    calm, storm = _regime_scales(world)
+    return np.where(stormy > 0, storm, calm)
+
+
+def _regime_scales(world: World) -> tuple[float, float]:
+    """The volatility in calm and in stormy periods."""
+    r = world.regimes
     share = r.stormy_bars / (r.calm_bars + r.stormy_bars)
     calm = world.volatility / math.sqrt(1 - share + share * r.ratio**2)
-    return np.where(stormy > 0, calm * r.ratio, calm)
+    return calm, calm * r.ratio
 
 
 @kernel
-def _states(chance: Floats, to_storm: float, to_calm: float) -> Floats:
+def _states(chance: Floats, state: float, to_storm: float, to_calm: float) -> Floats:
     states = np.empty(len(chance))
-    state = 0.0
     for t in range(len(chance)):
         if chance[t] < (to_storm if state == 0 else to_calm):
             state = 1.0 - state
@@ -213,7 +266,7 @@ def _with_shape(close: Floats, world: World, random: np.random.Generator) -> Bar
     """Add open, high, low and volume. They look plausible and carry no information."""
     n = len(close)
     open_ = np.concatenate([close[:1], close[:-1]])
-    reach = np.minimum(np.abs(random.standard_normal((2, n))) * world.volatility / 2, MAX_SHOCK)
+    reach = np.minimum(np.abs(random.standard_normal((2, n))) * world.volatility / 2, 0.5)
     return Bars(
         time=_times(n, world.bars_per_year),
         open=open_,

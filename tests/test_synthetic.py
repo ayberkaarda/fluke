@@ -18,7 +18,8 @@ from fluke.data.synthetic import (
     World,
     market,
 )
-from fluke.engine import FixedSignals, backtest
+from fluke.engine import backtest
+from fluke.engine.run import UnauditedSignals
 from tests.worlds import FREE, Momentum, from_closes
 
 LONG = 400_000
@@ -65,12 +66,16 @@ def test_every_weather_has_its_own_character() -> None:
 def test_who_follows_the_planted_signal_gets_the_stated_sharpe_ratio(
     weather: Weather, kind: SignalKind
 ) -> None:
-    prices = world(weather, 7, PlantedSignal(kind=kind, bars=20, sharpe=1.5))
+    prices = world(
+        weather,
+        7,
+        PlantedSignal(kind=kind, bars=1 if kind is SignalKind.HIDDEN else 20, sharpe=1.5),
+    )
     truth = prices.truth
     assert truth is not None
     assert truth.signal is not None
     assert truth.sharpe == 1.5
-    reached = backtest(prices, FixedSignals(truth.signal), FREE).metrics.sharpe[0]
+    reached = backtest(prices, UnauditedSignals(truth.signal), FREE).metrics.sharpe[0]
     # The standard error of an annual ratio is about 1 / sqrt(years).
     assert reached == pytest.approx(1.5, abs=4 / math.sqrt(YEARS))
 
@@ -86,7 +91,7 @@ def test_a_rule_finds_planted_momentum_in_the_prices() -> None:
 
 
 def test_a_planted_signal_leaves_the_noise_as_it_was() -> None:
-    planted = PlantedSignal(kind=SignalKind.HIDDEN, bars=5, sharpe=1)
+    planted = PlantedSignal(kind=SignalKind.PERIODS, bars=5, sharpe=1)
     with_signal, without = (
         market(World(weather=Weather.RANDOM_WALK, bars=1000, seed=4, signal=signal))
         for signal in (planted, None)
@@ -105,7 +110,7 @@ def test_a_planted_signal_leaves_the_noise_as_it_was() -> None:
     st.integers(2, 300),
     st.integers(0, 2**63 - 1),
     st.sampled_from([12.0, 252.0, 8766.0]),
-    st.floats(0.0001, 0.05),
+    st.floats(0.0001, 0.02),
 )
 def test_a_world_is_repeatable_and_its_truth_describes_it(
     weather: Weather, bars: int, seed: int, bars_per_year: float, volatility: float
@@ -147,7 +152,7 @@ def test_refuses_worlds_that_cannot_be() -> None:
                 bars=10,
                 seed=0,
                 volatility=0.05,
-                bars_per_year=1,
+                bars_per_year=2,
                 signal=strong,
             )
         )
@@ -168,7 +173,7 @@ def test_a_permutation_keeps_every_return_and_destroys_the_signal() -> None:
     assert backtest(prices, rule, FREE).metrics.sharpe[0] > 5 - 4 * error
     assert abs(backtest(null, rule, FREE).metrics.sharpe[0]) < 4 * error
     assert null.truth is not None
-    assert null.truth.sharpe == 0
+    assert null.truth.sharpe is None
     assert json.loads(null.truth.description)["from"] == prices.name
 
 
@@ -187,7 +192,7 @@ def test_blocks_come_from_the_market_in_their_order() -> None:
 @settings(max_examples=60, deadline=None)
 @given(st.integers(0, 1000), st.integers(1, 40))
 def test_null_worlds_are_usable_and_repeatable(seed: int, block: int) -> None:
-    prices = market(World(weather=Weather.HEAVY_TAILS, bars=60, seed=seed))
+    prices = market(World(weather=Weather.HEAVY_TAILS, bars=500, seed=seed))
     for null, again in (
         (permuted(prices, seed), permuted(prices, seed)),
         (block_bootstrap(prices, seed, block), block_bootstrap(prices, seed, block)),
@@ -198,15 +203,32 @@ def test_null_worlds_are_usable_and_repeatable(seed: int, block: int) -> None:
 
 
 def test_null_worlds_do_not_invent_what_the_source_did_not_give() -> None:
-    null = permuted(from_closes(100, 101, 99, 105), 0)
+    null = permuted(from_closes(*(100 + i % 7 for i in range(101))), 0)
     for name in ("open", "high", "low", "volume"):
         assert np.isnan(getattr(null.bars, name)).all()
 
 
-@pytest.mark.parametrize("block", [0, 4])
-def test_refuses_impossible_blocks(block: int) -> None:
-    with pytest.raises(ValueError, match="1 to 3"):
-        block_bootstrap(from_closes(1, 2, 3, 4), 0, block)
+@pytest.mark.parametrize("block", [0, 11])
+def test_refuses_blocks_that_keep_too_much(block: int) -> None:
+    prices = from_closes(*(100 + i % 7 for i in range(101)))
+    assert len(block_bootstrap(prices, 0, 10).bars) == 101
+    with pytest.raises(ValueError, match="1 to 10"):
+        block_bootstrap(prices, 0, block)
+
+
+def test_refuses_series_whose_last_returns_follow_from_the_others() -> None:
+    prices = from_closes(*(100 + i % 7 for i in range(100)))
+    for make in (permuted, lambda market, seed: block_bootstrap(market, seed, 1)):
+        with pytest.raises(ValueError, match="at least 100 returns, not 99"):
+            make(prices, 0)
+
+
+def test_worlds_with_other_settings_have_other_names() -> None:
+    settings = World(weather=Weather.CLUSTERS, bars=200, seed=1)
+    changed = settings.model_copy(update={"bars": 201})
+    prices = market(settings)
+    assert prices.name == market(settings).name != market(changed).name
+    assert block_bootstrap(prices, 1, 5).name != block_bootstrap(prices, 1, 6).name
 
 
 def test_synthetic_days_are_workdays_without_gaps() -> None:
