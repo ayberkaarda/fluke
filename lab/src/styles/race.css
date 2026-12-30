@@ -1,0 +1,174 @@
+@layer components {
+  .race {
+    position: relative;
+
+    .txt {
+      position: absolute;
+      z-index: 4;
+      top: 18px;
+      left: max(56px, calc((100% - 1440px) / 2 + 56px));
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      width: 420px;
+    }
+
+    /* The ground stands before the first market is ready, so nothing jumps. */
+    .plot {
+      height: 770px;
+      background: linear-gradient(var(--color-sun) 432px, var(--color-ink) 432px 486px, #fff 486px);
+    }
+
+    .plot canvas + canvas {
+      z-index: 2;
+    }
+
+    .plot .tags,
+    .lead {
+      z-index: 3;
+    }
+
+    .lead {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 210px;
+      font-size: 16px;
+      font-weight: 500;
+      line-height: 1.25;
+      text-align: right;
+
+      b {
+        display: block;
+        color: var(--color-mark);
+        font-size: 18px;
+      }
+
+      strong {
+        display: block;
+        font-size: 44px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+        line-height: 1;
+      }
+    }
+
+    .lead.start {
+      text-align: left;
+    }
+
+    .below {
+      position: absolute;
+      z-index: 4;
+      top: 538px;
+      left: max(56px, calc((100% - 1440px) / 2 + 56px));
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      align-items: flex-start;
+      width: 340px;
+    }
+
+    .end {
+      position: absolute;
+      z-index: 4;
+      top: 566px;
+      right: max(56px, calc((100% - 1440px) / 2 + 56px));
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      width: 344px;
+
+      h2 {
+        font-size: 36px;
+      }
+    }
+
+    .pick {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+
+      .btn {
+        padding-inline: 16px;
+      }
+    }
+
+    @media (max-width: 1099px) {
+      display: flex;
+      flex-direction: column;
+
+      .upper {
+        background: var(--color-sun);
+      }
+
+      .txt,
+      .end {
+        position: static;
+        width: auto;
+        padding-inline: var(--edge);
+      }
+
+      .txt {
+        gap: 8px;
+        padding-top: 8px;
+      }
+
+      .plot {
+        height: 456px;
+        background: linear-gradient(var(--color-sun) 208px, var(--color-ink) 208px 248px, #fff 248px);
+      }
+
+      .below {
+        display: contents;
+      }
+
+      .below > * {
+        margin: 12px var(--edge) 0;
+      }
+
+      .below > .main {
+        order: 1;
+        margin-top: 16px;
+      }
+
+      .end {
+        order: 2;
+        min-height: 172px;
+        padding-block: 16px 4px;
+
+        h2 {
+          font-size: 28px;
+        }
+      }
+
+      .below > .pick,
+      .below > .other {
+        order: 3;
+      }
+
+      .below > .other {
+        align-self: flex-start;
+        margin-bottom: 16px;
+      }
+
+      .pick .btn {
+        flex: 1 1 auto;
+        padding-inline: 10px;
+      }
+
+      .lead {
+        width: 170px;
+        font-size: 14px;
+
+        b {
+          font-size: 15px;
+        }
+
+        strong {
+          font-size: 32px;
+        }
+      }
+    }
+  }
+}
