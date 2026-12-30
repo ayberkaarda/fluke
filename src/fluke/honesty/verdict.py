@@ -8,6 +8,7 @@ The rules were fixed before the error rates were measured. See docs/methods/verd
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -28,7 +29,7 @@ from fluke.engine.run import (
     checked_signals,
     open_final_period,
 )
-from fluke.honesty.leakage import LeakReport, Outcome, look_for_leaks
+from fluke.honesty.leakage import LeakReport, Outcome, copies, look_for_leaks
 from fluke.honesty.ledger import Ledger
 from fluke.honesty.overfitting import BLOCKS, MIN_VARIANTS, overfitting_probability
 from fluke.honesty.reality import reality_check
@@ -101,6 +102,11 @@ class Evidence:
             )
         if report.outcome is Outcome.UNREPEATABLE:
             raise RefusedError(Reason.UNREPEATABLE, "the same bars gave different signals")
+        if report.outcome is Outcome.UNCHECKABLE:
+            raise RefusedError(
+                Reason.UNCHECKABLE,
+                f"it failed too often with fewer bars or another future: {report.problem}",
+            )
         if report.outcome is not Outcome.NOTHING_FOUND:
             raise RefusedError(Reason.LEAK, "signals changed when later bars were changed")
         if results.costs.is_free:
@@ -371,19 +377,22 @@ def audit(
     final: Market | None = None,
     seed: int = 0,
     threads: int | None = None,
+    fresh: Callable[[], Strategy] | None = None,
 ) -> Verdict:
     """Check a strategy for look-ahead, test all of its variants and judge the best one.
 
     `final` is the same market with later bars, which nobody has looked at. It is opened only if
-    everything before allows a verdict, and the ledger notes that it was.
+    everything before allows a verdict, and the ledger notes that it was. `fresh` gives a strategy
+    that has seen nothing, as for the detector.
     """
+    new = fresh or copies(strategy)
     if final is not None:
         _check_final(market, final)
     if costs.is_free:
         return NoVerdict(reason=Reason.NO_COSTS, detail="every trade was free")
-    report = look_for_leaks(strategy, market.bars, seed=seed)
+    report = look_for_leaks(strategy, market.bars, seed=seed, fresh=new)
     free, results = (
-        backtest(market, strategy, model, ledger, threads=threads, keep_returns=True)
+        backtest(market, new(), model, ledger, threads=threads, keep_returns=True)
         for model in (CostModel.none(), costs)
     )
     try:

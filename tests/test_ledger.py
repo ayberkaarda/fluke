@@ -14,7 +14,7 @@ import pytest
 
 import fluke
 from fluke.compiled import Floats
-from fluke.data.bars import Market
+from fluke.data.bars import Bars, Market
 from fluke.engine import CostModel, Metrics, StrategyError, backtest
 from fluke.engine.run import UnauditedSignals
 from fluke.honesty import ledger as ledgers
@@ -71,7 +71,7 @@ run.backtest(from_closes(1, 2, 3, 2), CoinFlips(3, 1, 0), COSTS, Ledger(Path(sys
 """
     crashed = subprocess.run([sys.executable, "-c", program, str(file)], check=False)  # noqa: S603
     assert crashed.returncode == 9
-    assert Ledger(file).trials() >= 1
+    assert Ledger(file).trials() == 3
 
 
 def test_no_public_way_to_a_result_goes_around_the_ledger(file: Path) -> None:
@@ -81,11 +81,22 @@ def test_no_public_way_to_a_result_goes_around_the_ledger(file: Path) -> None:
     for wrong in (None, "ledger", Forgetful.new(file)):
         with pytest.raises(TypeError, match="without a ledger"):
             backtest(PRICES, Momentum((1,)), COSTS, wrong)  # type: ignore[arg-type]
+    ledger = Ledger.new(file.with_name("other"))
+    for name in ("record", "trials", "counts"):
+        with pytest.raises(AttributeError):
+            setattr(ledger, name, lambda **_: None)
     # Everything public in the package that gives results must ask for a ledger.
     givers = set()
     for module in pkgutil.walk_packages(fluke.__path__, "fluke."):
         for name, value in vars(importlib.import_module(module.name)).items():
-            if name.startswith("_") or not inspect.isfunction(value):
+            if name.startswith("_"):
+                continue
+            if inspect.isclass(value) and value.__module__.startswith("fluke"):
+                for method in vars(value).values():
+                    if inspect.isfunction(method):
+                        given = str(inspect.signature(method).return_annotation)
+                        assert not re.search(r"\b(Metrics|Results)\b", given), (value, method)
+            if not inspect.isfunction(value):
                 continue
             signature = inspect.signature(value)
             if re.search(r"\b(Metrics|Results|FinalResults)\b", str(signature.return_annotation)):
@@ -121,6 +132,16 @@ def test_what_counts_as_the_same_variant(file: Path) -> None:
     assert ledger.trials(PRICES.bars.fingerprint()) == 4
 
 
+def test_two_spellings_of_the_same_value_are_the_same_market() -> None:
+    """Zero has a sign, and there are many kinds of NaN."""
+    time = PRICES.bars.time[:4]
+    close = np.array([1.0, 2.0, 3.0, 2.0])
+    odd = np.array([0x7FF8000000000001], dtype=np.uint64).view(np.float64)[0]
+    one = Bars(time, close, close, close, close, np.array([0.0, 1, 0, np.nan]))
+    other = Bars(time, close, close, close, close, np.array([-0.0, 1, -0.0, odd]))
+    assert one.fingerprint() == other.fingerprint()
+
+
 def test_what_is_no_signal_is_no_trial(file: Path) -> None:
     ledger = Ledger.new(file)
     with pytest.raises(StrategyError):
@@ -136,7 +157,7 @@ from pathlib import Path
 from fluke.honesty.ledger import Ledger
 ledger = Ledger(Path(sys.argv[1]))
 for i in range(40):
-    ledger.record(market="m", market_key="k", strategy="s", first=0, costs="",
+    ledger.record(market="m", market_key="k", strategy="s", first=0, costs="", bars_per_year=252,
                   trials=[bytes([int(sys.argv[2]), i]) + bytes(30)])
     ledger.trials()
 """
@@ -217,6 +238,72 @@ def test_notices_a_broken_file(file: Path) -> None:
             Ledger(file)
 
 
+def test_notices_changes_of_old_entries_while_it_is_open(file: Path) -> None:
+    ledger = Ledger.new(file)
+    for back in (1, 2):
+        backtest(PRICES, Momentum((back,)), COSTS, ledger)
+    change(file, "UPDATE entries SET trials = zeroblob(32) WHERE number = 1")
+    with pytest.raises(LedgerError, match="entry 1 was changed"):
+        ledger.trials()
+    with pytest.raises(LedgerError, match="entry 1 was changed"):
+        backtest(PRICES, Momentum((3,)), COSTS, ledger)
+
+
+def test_stays_with_its_file_when_the_folder_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here, there = tmp_path / "here", tmp_path / "there"
+    for folder in (here, there):
+        folder.mkdir()
+        Ledger.new(folder / "study")
+    monkeypatch.chdir(here)
+    ledger = Ledger(Path("study"))
+    monkeypatch.chdir(there)
+    backtest(PRICES, Momentum((1,)), COSTS, ledger)
+    assert Ledger(here / "study").trials() == 1
+    assert Ledger(there / "study").trials() == 0
+
+
+def test_starts_again_after_a_crash_at_the_start(file: Path) -> None:
+    file.touch()
+    with pytest.raises(LedgerError, match="is empty"):
+        Ledger(file)
+    assert Ledger.new(file).trials() == 0
+    with pytest.raises(LedgerError, match="exists already"):
+        Ledger.new(file)
+
+
+def test_both_counts_belong_to_the_same_moment(file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ledger, other = Ledger.new(file), Ledger(file)
+    read = Ledger._refresh
+    late = iter(range(5, 100))
+
+    def refresh(self: Ledger) -> None:
+        read(self)
+        if self is ledger:  # Another program is quick each time.
+            backtest(PRICES, Momentum((next(late),)), COSTS, other)
+
+    monkeypatch.setattr(Ledger, "_refresh", refresh)
+    result = backtest(PRICES, Momentum((1,)), COSTS, ledger)
+    assert result.trials == result.trials_in_market
+
+
+def test_a_strategy_cannot_change_its_signals_after_the_entry(
+    file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = np.zeros((1, 50))
+    record = Ledger.record
+
+    def slow(self: Ledger, **facts: object) -> object:
+        entry = record(self, **facts)  # type: ignore[arg-type]
+        shared[:] = 1.0
+        return entry
+
+    monkeypatch.setattr(Ledger, "record", slow)
+    result = backtest(PRICES, UnauditedSignals(shared), COSTS, Ledger.new(file))
+    assert result.metrics.exposure[0] == 0
+
+
 def test_never_replaces_or_silently_makes_a_file(file: Path) -> None:
     with pytest.raises(LedgerError, match="There is no ledger"):
         Ledger(file)
@@ -234,4 +321,5 @@ def test_costs_of_a_result_are_in_its_entry(file: Path) -> None:
     with closing(sqlite3.connect(file)) as connection:
         facts, digest = connection.execute("SELECT facts, digest FROM entries").fetchone()
     assert "0.5" in facts
+    assert '"bars_per_year": 252.0' in facts
     assert digest.hex() == result.entry.digest

@@ -9,6 +9,7 @@ signal of a bar from later ones; the engine cannot notice that. Every result say
 """
 
 import hashlib
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields
 from enum import StrEnum
@@ -188,20 +189,18 @@ def backtest(
     """
     if type(ledger) is not Ledger:
         raise TypeError("There are no results without a ledger")
+    count = variants_of(strategy)
     bars, key = market.bars, market.bars.fingerprint()
     returns, rates = bars.returns(), costs.rates(bars.close)
-    if keep_returns and 8 * strategy.variants * len(returns) > KEPT_BYTES:
+    if keep_returns and 8 * count * len(returns) > KEPT_BYTES:
         raise ValueError(f"The returns of so many variants need more than {KEPT_BYTES:,} bytes")
     identity = strategy_key(strategy)
     with thread_limit(threads):
         hold = _measured(np.ones((1, len(bars))), returns, rates, market.bars_per_year)[0]
-        size = max(1, BLOCK_BYTES // (8 * len(bars)))
         parts = []
         kept = []
         keys: list[bytes] = []
-        entry = None
-        for first in range(0, strategy.variants, size):
-            last = min(first + size, strategy.variants)
+        for first, last in blocks(count, len(bars)):
             signals = checked_signals(strategy, bars, first, last)
             new = checksums(signals)
             entry = ledger.record(
@@ -210,6 +209,7 @@ def backtest(
                 strategy=strategy.name,
                 first=first,
                 costs=costs.model_dump_json(),
+                bars_per_year=market.bars_per_year,
                 trials=new,
             )
             keys += new
@@ -218,8 +218,7 @@ def backtest(
             )
             parts.append(metrics)
             kept.append(net)
-    if entry is None:
-        raise StrategyError(f"The strategy {strategy.name} has no variants")
+    trials, trials_in_market = ledger.counts(key)
     return Results(
         market=market.name,
         market_key=key,
@@ -231,8 +230,8 @@ def backtest(
         audit=(Audit.UNCHECKABLE if isinstance(strategy, UnauditedSignals) else Audit.UNCHECKED),
         costs=costs,
         entry=entry,
-        trials=ledger.trials(),
-        trials_in_market=ledger.trials(key),
+        trials=trials,
+        trials_in_market=trials_in_market,
         metrics=Metrics(
             **{
                 field.name: np.concatenate([getattr(part, field.name) for part in parts])
@@ -283,8 +282,31 @@ def _grown(log_growth: Floats) -> Floats:
         return np.expm1(log_growth)
 
 
+def variants_of(strategy: Strategy) -> int:
+    """The number of variants, if it is one."""
+    count = strategy.variants
+    if isinstance(count, bool) or not isinstance(count, int | np.integer):
+        raise StrategyError(f"The variants of {strategy.name} are {count!r} and not a number")
+    if count < 1:
+        raise StrategyError(f"The strategy {strategy.name} has no variants")
+    return int(count)
+
+
+def blocks(variants: int, bars: int) -> Iterator[tuple[int, int]]:
+    """The variants that a strategy is asked for at once: from the first up to, without, the last.
+
+    The detector asks in the same way, as a rule could behave differently for another number.
+    """
+    size = max(1, BLOCK_BYTES // (8 * bars))
+    for first in range(0, variants, size):
+        yield first, min(first + size, variants)
+
+
 def checked_signals(strategy: Strategy, bars: Bars, first: int, last: int) -> Floats:
-    """Ask a strategy for its signals, and refuse everything that is none."""
+    """Ask a strategy for its signals, and refuse everything that is none.
+
+    The answer is a copy. What the strategy does with its own array later changes nothing.
+    """
     with thread_limit(1):
         array = np.asarray(strategy.signals(bars, first, last))
     expected = (last - first, len(bars))
@@ -292,8 +314,7 @@ def checked_signals(strategy: Strategy, bars: Bars, first: int, last: int) -> Fl
         raise StrategyError(f"The signals have the shape {array.shape}, not {expected}")
     if array.dtype.kind not in "biuf":
         raise StrategyError(f"The signals are of type {array.dtype} and not numbers")
-    # The form that the kernels were compiled for.
-    signals: Floats = np.require(array, np.float64, ["C", "A", "W"])
+    signals: Floats = np.array(array, dtype=np.float64, order="C", copy=True)
     wrong = _first_wrong(signals)
     if (wrong >= 0).any():
         row = int(np.argmax(wrong >= 0))

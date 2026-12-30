@@ -148,6 +148,33 @@ def test_evidence_refuses_signals_without_a_rule(ledger: Ledger) -> None:
     assert refused.value.reason is Reason.UNCHECKABLE
 
 
+def test_too_few_comparisons_are_no_leak_and_no_verdict(ledger: Ledger) -> None:
+    def needs_everything(bars: Bars) -> Floats:
+        result: Floats = np.sign(bars.close - bars.open) + 0 * bars.close[1500]
+        return result
+
+    found = audit(world(), SingleRule(needs_everything, "x"), LOW, ledger)
+    assert isinstance(found, NoVerdict)
+    assert found.reason is Reason.UNCHECKABLE
+
+
+def test_a_memory_of_the_module_does_not_hide_a_leak(ledger: Ledger) -> None:
+    memory: list[Floats] = []
+
+    def filled_once(bars: Bars) -> Floats:
+        if not memory:
+            memory.append(np.tanh(bars.close - bars.close.mean()))
+        return np.resize(memory[0], len(bars))
+
+    def fresh() -> SingleRule:
+        memory.clear()
+        return SingleRule(filled_once, "x")
+
+    found = audit(world(), fresh(), LOW, ledger, fresh=fresh)
+    assert isinstance(found, NoVerdict)
+    assert found.reason is Reason.LEAK
+
+
 def test_evidence_refuses_free_trades_and_unknown_trials(ledger: Ledger, tmp_path: Path) -> None:
     prices = world()
     results, free, report = parts(prices, ledger)

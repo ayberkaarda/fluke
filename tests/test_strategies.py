@@ -1,4 +1,5 @@
 import statistics
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +10,7 @@ from fluke.engine import Strategy, StrategyError
 from fluke.honesty.leakage import Outcome, look_for_leaks
 from fluke.strategies import BandReversal, Breakouts, CoinFlips, Crossings, Momentum, SingleRule
 from fluke.strategies.user import load_strategy
+from tests.worlds import from_closes
 
 BARS = market(World(weather=Weather.CLUSTERS, bars=400, seed=2)).bars
 CLOSE = BARS.close.tolist()
@@ -78,7 +80,26 @@ def test_built_in_rules_do_not_look_ahead(family: Strategy) -> None:
     # A variant is the same whichever others are computed with it.
     np.testing.assert_array_equal(family.signals(BARS, 1, 3), family.signals(BARS, 0, 3)[1:])
     # More warm-up than bars gives no signal and no error.
-    assert family.signals(BARS[:2], 0, 3).shape == (3, 2)
+    short = family.signals(BARS[:2], 0, 3)
+    assert short.shape == (3, 2)
+    if not isinstance(family, CoinFlips):
+        assert not short[1:].any()
+        assert not family.signals(BARS, 2, 3)[0, :49].any()
+
+
+def test_rounding_decides_no_tie() -> None:
+    """Sums of prices such as 0.1 are not exact, and equal means must stay equal."""
+    crossing = Crossings(((1, 2),)).signals(from_closes(0.1, 0.4, 0.2, 0.2).bars, 0, 1)
+    assert crossing.tolist() == [[0, 1, -1, -1]]
+    for price in (0.1, 0.7, 1e-9, 12345.6):
+        flat = from_closes(*[price] * 60).bars
+        assert not BandReversal(((3, 0.1), (20, 0.5), (50, 2.0))).signals(flat, 0, 3).any()
+        assert (Crossings(((3, 7), (5, 50))).signals(flat, 0, 2)[:, 49:] == -1).all()
+
+
+def test_a_coin_may_be_held_longer_than_the_market() -> None:
+    long = CoinFlips(3, 10**12, 0).signals(BARS, 0, 3)
+    assert long.tolist() == CoinFlips(3, 400, 0).signals(BARS, 0, 3).tolist()
 
 
 def test_refuses_settings_without_meaning() -> None:
@@ -108,6 +129,24 @@ def test_loads_a_function_with_the_files_next_to_it(tmp_path: Path) -> None:
     assert (strategy.signals(BARS, 0, 1) == -1).all()
 
 
+def test_two_strategies_may_have_files_of_the_same_name(tmp_path: Path) -> None:
+    before = sys.path.copy()
+    loaded = []
+    for side in ("1.0", "-1.0"):
+        folder = tmp_path / f"side{side}"
+        folder.mkdir()
+        (folder / "fluke_test_side.py").write_text(f"SIDE = {side}\n")
+        file = folder / "mine.py"
+        file.write_text(
+            "import numpy as np\nimport fluke_test_side\n"
+            "def signal(bars):\n    return np.full(len(bars), fluke_test_side.SIDE)\n"
+        )
+        loaded.append(load_strategy(file))
+    assert [strategy.signals(BARS, 0, 1)[0, 0] for strategy in loaded] == [1, -1]
+    assert sys.path == before
+    assert "fluke_test_side" not in sys.modules
+
+
 def test_loads_a_family(tmp_path: Path) -> None:
     file = tmp_path / "family.py"
     file.write_text(
@@ -124,6 +163,8 @@ def test_loads_a_family(tmp_path: Path) -> None:
         ("signal = 3", "is not a function"),
         ("strategy = 3", "no name and no variants and no signals"),
         ("1 / 0", "ZeroDivisionError"),
+        ("class strategy:\n    name, variants, signals = 'x', '1', 3", "not a number"),
+        ("class strategy:\n    name, variants, signals = 'x', 0, 3", "has no variants"),
         ("raise SystemExit(0)", "SystemExit"),
         ("def", "SyntaxError"),
     ],
