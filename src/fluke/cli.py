@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from fluke import __version__
 from fluke.data import french, store, tables
-from fluke.data.bars import Market
+from fluke.data.bars import FindingKind, Market
 from fluke.data.checks import moment
 from fluke.data.synthetic import PlantedSignal, SignalKind, Weather, World
 from fluke.data.synthetic import market as make_market
@@ -53,17 +53,20 @@ def _report(market: Market) -> None:
     typer.echo(f"{market.name}: {len(bars)} bars from {first:%Y-%m-%d} to {last:%Y-%m-%d}")
     for kind, count in sorted(Counter(finding.kind for finding in market.findings).items()):
         typer.echo(f"  {kind}: {count}")
-    for finding in market.findings[:SHOWN]:
+    # Holidays are many and dull. The file has all of them.
+    striking = [f for f in market.findings if f.kind is not FindingKind.MISSING_DAYS]
+    for finding in striking[:SHOWN]:
         typer.echo(f"  {finding.time:%Y-%m-%d %H:%M} {finding.kind}: {finding.detail}")
-    if len(market.findings) > SHOWN:
-        typer.echo(f"  and {len(market.findings) - SHOWN} more")
+    if len(striking) > SHOWN:
+        typer.echo(f"  and {len(striking) - SHOWN} more")
 
 
 def _keep(market: Market, folder: Path) -> None:
     path = folder / f"{market.name}.parquet"
+    replaced = path.exists()
     store.save(market, path)
     _report(market)
-    typer.echo(f"  kept as {path}")
+    typer.echo(f"  kept as {path}" + (", which replaced an older file" if replaced else ""))
 
 
 def _fail(error: Exception) -> typer.Exit:
@@ -116,15 +119,17 @@ def data_synthetic(
     bars: Annotated[int, typer.Option(help="Number of bars.")] = 2520,
     seed: Annotated[int, typer.Option(help="The same seed gives the same market.")] = 0,
     signal: Annotated[SignalKind | None, typer.Option(help="Plant a signal.")] = None,
-    signal_bars: Annotated[int, typer.Option(help="How far the signal looks back.")] = 20,
+    signal_bars: Annotated[
+        int | None,
+        typer.Option(help="How far momentum looks back or a period lasts: 20, but 1 if hidden."),
+    ] = None,
     sharpe: Annotated[float, typer.Option(help="Annual Sharpe ratio of the signal.")] = 1.0,
     folder: Folder = FOLDER,
 ) -> None:
     """Make a market whose true answer is known."""
     try:
-        planted = (
-            None if signal is None else PlantedSignal(kind=signal, bars=signal_bars, sharpe=sharpe)
-        )
+        length = signal_bars or (1 if signal is SignalKind.HIDDEN else 20)
+        planted = None if signal is None else PlantedSignal(kind=signal, bars=length, sharpe=sharpe)
         _keep(make_market(World(weather=weather, bars=bars, seed=seed, signal=planted)), folder)
     except ValidationError as error:
         problem = error.errors()[0]

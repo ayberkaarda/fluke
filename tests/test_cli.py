@@ -37,8 +37,21 @@ def test_makes_keeps_and_shows_a_synthetic_market(tmp_path: Path) -> None:
         str(tmp_path),
     )
     assert made.exit_code == 0, made.output
-    shown = run("data", "show", str(tmp_path / "synthetic-clusters-0.parquet"))
-    assert shown.output == "synthetic-clusters-0: 2520 bars from 2000-01-03 to 2009-08-28\n"
+    shown = run("data", "show", str(next(tmp_path.iterdir())))
+    assert re.fullmatch(
+        r"synthetic-clusters-0-[0-9a-f]{8}: 2520 bars from 2000-01-03 to 2009-08-28\n",
+        shown.output,
+    )
+
+
+def test_other_settings_never_replace_a_world(tmp_path: Path) -> None:
+    folder = ("--folder", str(tmp_path))
+    for more in ((), ("--signal", "momentum"), ("--signal", "hidden"), ("--bars", "300")):
+        assert run("data", "synthetic", "--weather", "clusters", *more, *folder).exit_code == 0
+    assert len(list(tmp_path.iterdir())) == 4
+    again = run("data", "synthetic", "--weather", "clusters", *folder)
+    assert "replaced an older file" in again.output
+    assert len(list(tmp_path.iterdir())) == 4
 
 
 def test_checks_a_file_of_the_user_and_prints_no_price(tmp_path: Path) -> None:
@@ -71,6 +84,11 @@ def test_downloads_nothing_before_the_terms_are_accepted() -> None:
     result = run("data", "french")
     assert result.exit_code == 2
     assert "data_library.html" in result.output
+
+
+def test_bench_takes_more_variants_than_one_block_of_random_positions() -> None:
+    result = run("bench", "--variants", "1000", "--bars", "1000", "--repeats", "1")
+    assert result.exit_code == 0, result.output
 
 
 def test_bench_prints_its_times_and_where_they_come_from() -> None:
