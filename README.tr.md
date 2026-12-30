@@ -292,9 +292,8 @@ pnpm --dir lab dev               # laboratuvarı bilgisayarında başlatır
 | Yanlış alarm verilen temiz stratejiler | 12'de 0 | kendi örneklerinde 20'de 0, başkasınınkilerde 59'da 0 |
 | Modellerin %90'lık aralıkları, tüm barlar | %88 ile %92 arası | dört piyasa türünün her birinde %90,0 |
 | 50.000 barda 10.000 varyant, 12 iş parçacığı | en çok 10 sn | 3,4 sn (2,6 ile 4,8 arası), 0,7 saniyelik derleme hariç |
-| Laboratuvarın ilk yüklemesi, sıkıştırılmış | en çok 250 KB | altında. Aşarsa bir tarayıcı testi kırılır |
-
-<!-- TODO(race-speed): the target is 60 pictures per second for the race of 1,000 strategies on a mid-range laptop. It has not been measured. Add a row here and in README.md after `pnpm --dir lab bench` ran on a quiet computer. -->
+| Laboratuvarın ilk yüklemesi, sıkıştırılmış | en çok 250 KB | Sitenin bütün dosyaları 203 KB |
+| Tarayıcıda 1.000 kurallık yarış | orta sınıf bir dizüstünde saniyede 60 kare | bu bilgisayarda 60, işlemci dörtte bire yavaşlatılınca 55. **Dizüstünde denenmedi** ([ayrıntı](docs/results.md#speed-of-the-lab)) |
 
 <details>
 <summary>Gerçek bir sinyal ne sıklıkla bulunuyor?</summary>

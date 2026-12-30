@@ -290,9 +290,8 @@ AMD Ryzen 5 7600 with 6 cores and 12 threads, 32 GB, Windows 11.
 | Clean strategies with an alarm | 0 of 12 | 0 of 20 of its own, 0 of 59 of another author |
 | 90 % ranges of the models, all bars | 88 to 92 % | 90.0 % in each of four kinds of markets |
 | 10,000 variants over 50,000 bars, 12 threads | at most 10 s | 3.4 s (2.6 to 4.8), without 0.7 s of compiling |
-| First load of the lab, compressed | at most 250 KB | below it; a browser test fails if it is not |
-
-<!-- TODO(race-speed): the target is 60 pictures per second for the race of 1,000 strategies on a mid-range laptop. It has not been measured. Add a row here and in README.tr.md after `pnpm --dir lab bench` ran on a quiet computer. -->
+| First load of the lab, compressed | at most 250 KB | 203 KB, all files of the site |
+| Race of 1,000 rules in the browser | 60 pictures per second on a mid-range laptop | 60 on this computer, 55 with its processor slowed down to a quarter; **no laptop was tried** ([details](docs/results.md#speed-of-the-lab)) |
 
 <details>
 <summary>How often a real edge is found</summary>
