@@ -19,6 +19,8 @@ from fluke.engine import CostModel
 from fluke.honesty.leakage import CUTS, LeakReport, Outcome, look_for_leaks
 from fluke.honesty.ledger import Ledger
 from fluke.honesty.verdict import Estimate, NoVerdict, Verdict, audit
+from fluke.report import Report
+from fluke.report import report as describe
 from fluke.strategies.user import load_strategy
 
 SHOWN: Final = 10
@@ -279,6 +281,10 @@ def run(
     ] = None,
     seed: Annotated[int, typer.Option(min=0)] = 0,
     json: Annotated[bool, typer.Option("--json", help="Print everything as JSON.")] = False,
+    kept: Annotated[
+        Path | None,
+        typer.Option("--report", help="Write a new file for `fluke report`, without any price."),
+    ] = None,
 ) -> None:
     """Test all variants of your strategy and judge the best one: luck, or more than that?
 
@@ -289,6 +295,9 @@ def run(
     only if a verdict is possible, and they are new only once. This is not investment advice.
     """
     try:
+        if kept is not None and (kept.exists() or not kept.parent.is_dir()):
+            # Known before the final period is opened, which happens only once.
+            raise ValueError(f"{kept} is there already, or its folder is missing")
         costs = CostModel(fee=fee, spread=spread, slippage=slippage)
         prices = store.load(market)
         later = None if final is None else store.load(final)
@@ -309,6 +318,60 @@ def run(
     except ValueError as error:
         raise _fail(error) from error
     typer.echo(verdict.model_dump_json(indent=2) if json else _told(verdict))
+    if kept is not None:
+        try:
+            describe(prices, verdict, seed).write(kept)
+        except OSError as error:
+            raise _fail(error) from error
+
+
+@app.command("report")
+def report(
+    file: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
+    json: Annotated[bool, typer.Option("--json", help="Print the checked file as JSON.")] = False,
+) -> None:
+    """Show a report that `fluke run --report` wrote, with all that is needed to repeat it.
+
+    A file whose verdict does not follow from its own numbers is refused. That finds mistakes. It
+    is no proof of where the numbers come from. This is not investment advice.
+    """
+    try:
+        found = Report.read(file)
+    except (ValueError, OSError) as error:
+        raise _fail(error) from error
+    text = found.model_dump_json(indent=2) if json else _described(found)
+    # The file may be from anybody, and a terminal obeys some characters.
+    typer.echo("".join(c if c.isprintable() or c == "\n" else "?" for c in text))
+
+
+def _described(found: Report) -> str:
+    market, verdict, origin = found.market, found.verdict, found.origin
+    lines = [
+        f"Market: {market.name}" + (" (synthetic)" if market.synthetic else ""),
+        f"  {market.bars} bars from {market.first:%Y-%m-%d} to {market.last:%Y-%m-%d}, "
+        f"{market.bars_per_year:g} in a year",
+        _told(verdict),
+    ]
+    if not isinstance(verdict, NoVerdict):
+        costs = verdict.costs
+        lines.append(
+            f"Costs: fee {costs.fee:g}, spread {costs.spread:g}, slippage {costs.slippage:g}"
+        )
+        opened = "never opened"
+        if verdict.final_opened is not None:
+            opened = f"last opened on {verdict.final_opened:%Y-%m-%d %H:%M} UTC"
+        if verdict.final_openings_before:
+            opened += f", NOT FOR THE FIRST TIME: {verdict.final_openings_before} times before"
+        if verdict.final_known:
+            opened += f", {verdict.final_known:.0%} of its bars had been used before"
+        lines.append(f"Final period: {opened}")
+    lines += [
+        f"Seed {found.seed}, commit {origin.commit or 'unknown'}"
+        + (" with changed files" if origin.modified else ""),
+        f"{origin.system}, Python {origin.python}, "
+        + ", ".join(f"{name} {version}" for name, version in origin.packages.items()),
+    ]
+    return "\n".join(lines)
 
 
 def _told(verdict: Verdict) -> str:

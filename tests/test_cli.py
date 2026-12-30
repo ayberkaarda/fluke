@@ -221,7 +221,18 @@ def test_bench_prints_its_times_and_where_they_come_from() -> None:
 
 @pytest.mark.parametrize(
     "command",
-    ["", "data", "data french", "data csv", "data synthetic", "data show", "bench", "check", "run"],
+    [
+        "",
+        "data",
+        "data french",
+        "data csv",
+        "data synthetic",
+        "data show",
+        "bench",
+        "check",
+        "run",
+        "report",
+    ],
 )
 def test_no_help_recommends_anything(command: str) -> None:
     result = run(*command.split(), "--help")

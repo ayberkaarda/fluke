@@ -5,14 +5,27 @@ The shape of both has a version. The TypeScript types of the lab are made from t
 """
 
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from pathlib import Path
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from fluke import provenance
 from fluke.data.bars import Market
 from fluke.data.checks import moment
-from fluke.honesty.verdict import Judgement, NoVerdict, Verdict
+from fluke.honesty.verdict import (
+    LEVEL,
+    MIN_RETURNS,
+    Conclusion,
+    Judgement,
+    MethodName,
+    NoVerdict,
+    Reason,
+    Verdict,
+)
+
+MAX_BYTES: Final = 1_000_000
+"""A report has a few thousand."""
 
 type Share = Annotated[float, Field(ge=0, le=1)]
 type Count = Annotated[int, Field(ge=0)]
@@ -42,10 +55,70 @@ class Report(_Part):
     seed: Count
     origin: provenance.Provenance
 
+    @model_validator(mode="after")
+    def _follows(self) -> Self:
+        """No file can say what `judge` would not have said about the same numbers."""
+        verdict = self.verdict
+        if isinstance(verdict, NoVerdict):
+            return self
+        if verdict.costs.is_free:
+            raise ValueError("There is no verdict without costs")
+        if verdict.returns < MIN_RETURNS:
+            raise ValueError(f"There is no verdict on less than {MIN_RETURNS} returns")
+        deciding = {MethodName.REALITY_CHECK, MethodName.DEFLATED_SHARPE}
+        if verdict.final_opened is not None:
+            deciding.add(MethodName.NEW_DATA)
+        methods = {method.name: method for method in verdict.methods}
+        if len(methods) != len(verdict.methods) or methods.keys() - deciding != (
+            methods.keys() & {MethodName.OVERFITTING}
+        ):
+            raise ValueError("The methods are not the ones of a verdict")
+        if not deciding <= methods.keys():
+            raise ValueError("A method that decides is missing")
+        for name, method in methods.items():
+            against = method.value <= LEVEL
+            if (method.threshold, method.against_luck, method.decides) != (
+                LEVEL,
+                against,
+                name in deciding,
+            ):
+                raise ValueError(f"What the {name} says does not follow from its value")
+        speaking = [method.against_luck for method in verdict.methods]
+        luck = not all(methods[name].against_luck for name in deciding)
+        if luck != (verdict.conclusion is Conclusion.LUCK):
+            raise ValueError("The conclusion does not follow from the methods")
+        if verdict.disagreement != (any(speaking) and not all(speaking)):
+            raise ValueError("The methods do not disagree as the report says")
+        return self
+
+    def write(self, path: Path) -> None:
+        """Write the file. One that is there already is never replaced."""
+        with path.open("x", encoding="utf-8", newline="\n") as file:
+            file.write(self.model_dump_json(indent=2) + "\n")
+
+    @classmethod
+    def read(cls, path: Path) -> Self:
+        """Read a file that may come from anybody."""
+        with path.open("rb") as file:
+            content = file.read(MAX_BYTES + 1)
+        if len(content) > MAX_BYTES:
+            raise ValueError(f"{path} is too large for a report")
+        try:
+            return cls.model_validate_json(content)
+        except ValidationError as error:
+            problem = error.errors()[0]
+            place = ".".join(map(str, problem["loc"]))
+            raise ValueError(
+                f"{path} is no report: {place + ': ' if place else ''}{problem['msg']}"
+            ) from error
+
 
 def report(market: Market, verdict: Verdict, seed: int) -> Report:
     """Describe a verdict on this market, which `audit` gave with this seed."""
     bars = market.bars
+    if isinstance(verdict, NoVerdict) and verdict.reason is Reason.UNCHECKABLE:
+        # What follows is the message of the strategy, and that may have prices or paths in it.
+        verdict = verdict.model_copy(update={"detail": verdict.detail.partition(":")[0]})
     return Report(
         market=AboutMarket(
             name=market.name,

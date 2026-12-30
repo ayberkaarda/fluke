@@ -11,7 +11,8 @@ uv run fluke data synthetic --weather clusters --signal momentum --sharpe 1.5
 uv run fluke data csv prices.csv
 uv run fluke data french
 uv run fluke check my_strategy.py
-uv run fluke run my_strategy.py --market prices.parquet --ledger study.ledger --fee 0.001 --spread 0.0005 --slippage 0.1
+uv run fluke run my_strategy.py --market prices.parquet --ledger study.ledger --fee 0.001 --spread 0.0005 --slippage 0.1 --report report.json
+uv run fluke report report.json
 uv run fluke bench
 ```
 

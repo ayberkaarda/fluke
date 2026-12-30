@@ -10,6 +10,18 @@ verdict = audit(market, strategy, costs, ledger, final=market_with_later_bars)
 
 `fluke run my_strategy.py` does the same from the command line.
 
+## The report
+
+`fluke run --report report.json` writes the same verdict to a new file, and `fluke report report.json` shows it in words. The file has a [version and a fixed shape](../../src/fluke/report.py). It holds the verdict, the name and the length of the market, the seed, the commit, and the machine with its versions.
+
+- Where there is no verdict, the report has none either. It says why.
+- It has no price, no return and no list of numbers. If a strategy fails, its own message is left out, because it could contain some.
+- It says when the final period was opened, how many were opened before, and how many of the bars were known already.
+- `run` refuses a file that is there already, before it opens the final period. An unwelcome report cannot be replaced by accident.
+- `fluke report` refuses a file whose conclusion does not follow from its own methods. That finds mistakes. The file is not signed, so it proves nothing about where the numbers come from; repeating the run does.
+
+`report` does not run the strategy again. A second run would open the final period a second time.
+
 ## When there is no verdict
 
 `judge` takes an object of the type `Evidence` and nothing else, and `Evidence` cannot be made from anything that is not fit for a verdict. `audit` then returns a `NoVerdict` with the reason:
