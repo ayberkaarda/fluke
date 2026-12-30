@@ -25,6 +25,13 @@ export interface Scene {
   readonly tried: readonly Rule[];
 }
 
+/*
+ * The first three markets are picked, and the page says so. The searches went through the seeds
+ * 1 to 699 for the first rule, 2000 to 2059 for the second one and 1 to 59 for the race. Wanted
+ * were a rule that loses much of its return in each step, a rule that every method that decides
+ * calls more than luck, and a winner that falls back into the crowd.
+ */
+
 /** The first screen: the best of 84 rules that peek, in a market without a signal. */
 export const LUCKY: Scene = { world: world(478), tried: crossings(TRIES).map(peeking) };
 

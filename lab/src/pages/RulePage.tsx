@@ -156,46 +156,49 @@ export function RulePage({ query }: { readonly query: Readonly<Record<string, st
             )}
           </div>
           <RuleCurve key={which} view={view} market={checked?.market ?? null} time={650} />
-          <div className="acts" ref={acts}>
-            {step === 0 ? (
-              <button
-                key="main"
-                type="button"
-                className="btn main"
-                onClick={() => {
-                  setPlaying(!still);
-                  setStep(1);
-                }}
-              >
-                {t("do.show")}
-              </button>
-            ) : step === 5 && !waiting ? (
-              final
-            ) : (
-              <>
+          <div className="do">
+            <div className="acts" ref={acts}>
+              {step === 0 ? (
                 <button
                   key="main"
                   type="button"
                   className="btn main"
                   onClick={() => {
-                    if (playing) setPlaying(false);
-                    else if (!waiting) to(step + 1);
+                    setPlaying(!still);
+                    setStep(1);
                   }}
                 >
-                  {t(playing ? "do.pause" : step === 4 ? "do.verdict" : "do.next")}
+                  {t("do.show")}
                 </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    to(step - 1);
-                  }}
-                >
-                  {t("do.back")}
-                </button>
-              </>
-            )}
-            {waiting && slow && <span role="status">{t("state.loading")}</span>}
+              ) : step === 5 && !waiting ? (
+                final
+              ) : (
+                <>
+                  <button
+                    key="main"
+                    type="button"
+                    className="btn main"
+                    onClick={() => {
+                      if (playing) setPlaying(false);
+                      else if (!waiting) to(step + 1);
+                    }}
+                  >
+                    {t(playing ? "do.pause" : step === 4 ? "do.verdict" : "do.next")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      to(step - 1);
+                    }}
+                  >
+                    {t("do.back")}
+                  </button>
+                </>
+              )}
+              {waiting && slow && <span role="status">{t("state.loading")}</span>}
+            </div>
+            <p className="fine">{t(which === "luck" ? "picked.first" : "picked.skill")}</p>
           </div>
         </section>
       </div>

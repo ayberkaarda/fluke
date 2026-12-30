@@ -79,8 +79,14 @@ export function leakStory(claimed: Path, known: Path, closes: Float64Array, bar:
 export async function check(lab: Lab, desk: Desk, honestDesk: Desk, rule: Rule, options: Options): Promise<Checked> {
   const engine = await lab.engine();
   const market = await lab.market(desk.place, options);
-  const report = await engine.lookAhead({ market: market.id, rules: [rule] }, options);
   const [claimed] = await lab.results(desk, [rule], options);
+  // A rule with the mistake goes to the audit as it is, which has to refuse it. The verdict is then
+  // asked about the same rule without the mistake, in `open`.
+  const report =
+    rule.peek === true
+      ? (await engine.audit({ study: await lab.study(desk.study), market: market.id, rules: [rule], costs: COSTS, openFinal: false }, options)).lookAhead
+      : await engine.lookAhead({ market: market.id, rules: [rule] }, options);
+  if (report === null) throw new Error("The audit did not look for look-ahead");
   const [clean] = await lab.results(honestDesk, [honest(rule)], options);
   if (claimed === undefined || clean === undefined) throw new Error("A run gave no result");
   const first = report.first;

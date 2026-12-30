@@ -208,6 +208,7 @@ export function RacePage({ query }: { readonly query: Readonly<Record<string, st
         <div className="txt">
           <Title>{t("race.title")}</Title>
           <p>{t(look === "paths" ? "race.lines" : "race.dots")}</p>
+          <p className="fine">{t(seed === RACE_SEED ? "picked.race" : "picked.raceNot")}</p>
         </div>
       </div>
       <div

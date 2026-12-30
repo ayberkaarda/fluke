@@ -11,7 +11,10 @@
       min-height: 252px;
     }
 
-    .stage > .acts {
+    .do {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
       grid-area: acts;
       align-self: start;
     }
@@ -134,7 +137,7 @@
         height: auto;
       }
 
-      .stage > .acts .main {
+      .do .main {
         flex: 1 1 200px;
         padding-inline: 16px;
       }

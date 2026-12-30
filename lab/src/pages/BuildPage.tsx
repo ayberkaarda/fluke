@@ -170,6 +170,7 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
         <div className="set">
           <div className="o o3">
             <Title>{t("build.title")}</Title>
+            {!own && <p className="where">{t("picked.build")}</p>}
             {onSwitch !== null && (
               <p className="where">
                 {own && <span>{t("build.onOwn", { name: place.name })} </span>}
