@@ -7,6 +7,7 @@ import type { Judgement, NoVerdict, Truth } from "../engine/api.ts";
 import { usePage, useWords } from "../lab/context.tsx";
 import type { Checked, LeakStory } from "../lab/questions.ts";
 import { version } from "../../package.json";
+import { unitOf } from "./Evidence.tsx";
 import { LinkTo, Title } from "./Frame.tsx";
 import { MethodsCard } from "./Methods.tsx";
 import { Rail, STEPS } from "./Rail.tsx";
@@ -26,7 +27,7 @@ interface Props {
 
 export function StateView({ title, quiet = false, busy = false, children, acts, card, rail, low }: Props) {
   return (
-    <div className="state" aria-busy={busy}>
+    <div className="state">
       <div className="sun">
         <section className="wrap stage">
           <div className={quiet ? "say invisible" : "say"}>
@@ -34,7 +35,7 @@ export function StateView({ title, quiet = false, busy = false, children, acts, 
             {children}
             <div className="acts">{acts}</div>
           </div>
-          {card ?? <EmptyChart />}
+          {card ?? <EmptyChart busy={busy} />}
         </section>
       </div>
       {rail}
@@ -43,7 +44,7 @@ export function StateView({ title, quiet = false, busy = false, children, acts, 
   );
 }
 
-export function EmptyChart() {
+export function EmptyChart({ busy = false }: { readonly busy?: boolean }) {
   const { t, num, pct } = useWords();
   const draw = useCallback(
     (stage: Stage) => {
@@ -56,7 +57,7 @@ export function EmptyChart() {
     },
     [t, num, pct],
   );
-  return <Chart draw={draw} label={t("chart.empty")} className="curve" />;
+  return <Chart draw={draw} label={t("chart.empty")} className="curve" busy={busy} />;
 }
 
 export function Note({ title, children }: { readonly title: string; readonly children: ReactNode }) {
@@ -168,7 +169,9 @@ interface LeakProps {
 export function LeakView({ checked, leak, onGo, onStep }: LeakProps) {
   const { t, num } = useWords();
   const day = num(leak.day);
-  const said = (side: number | undefined) => t(side === undefined || side === 0 ? "nothing" : side > 0 ? "up" : "down");
+  const unit = unitOf(checked.market);
+  const said = (side: number | undefined) =>
+    t(side === undefined || side === 0 ? "nothing" : side > 0 ? "up" : "down");
   const last = leak.withFuture.length - 1;
   return (
     <StateView
@@ -178,10 +181,10 @@ export function LeakView({ checked, leak, onGo, onStep }: LeakProps) {
           {t("state.leakOn")}
         </button>
       }
-      card={<LeakCard leak={leak} />}
+      card={<LeakCard leak={leak} unit={unit} />}
       rail={
         <Rail
-          values={STEPS.map((step) => (step === 1 ? t("rail.foundOn", { n: day }) : t("rail.notYet")))}
+          values={STEPS.map((step) => (step === 1 ? t(`rail.foundOn${unit}`, { n: day }) : t("rail.notYet")))}
           current={1}
           onStep={onStep}
         />
@@ -193,7 +196,13 @@ export function LeakView({ checked, leak, onGo, onStep }: LeakProps) {
         </>
       }
     >
-      <p>{t("state.leakSaid", { n: day, a: said(leak.withFuture[last]), b: said(leak.without[last]) })}</p>
+      <p>
+        {t(`state.leakSaid${unit}`, {
+          n: day,
+          a: said(leak.withFuture[last]),
+          b: said(leak.without[last]),
+        })}
+      </p>
       <p>
         <b>{t("state.leakWhy")}</b>
       </p>
@@ -201,7 +210,7 @@ export function LeakView({ checked, leak, onGo, onStep }: LeakProps) {
   );
 }
 
-function LeakCard({ leak }: { readonly leak: LeakStory }) {
+function LeakCard({ leak, unit }: { readonly leak: LeakStory; readonly unit: "" | ".bar" }) {
   const { t, num } = useWords();
   const last = leak.withFuture.length - 1;
   const cell = (i: number, base: string) =>
@@ -222,7 +231,7 @@ function LeakCard({ leak }: { readonly leak: LeakStory }) {
       <table className="sides">
         <thead>
           <tr>
-            <th scope="col">{t("state.day")}</th>
+            <th scope="col">{t(`state.day${unit}`)}</th>
             {leak.withFuture.map((_, i) => (
               <th key={i} scope="col" className={cell(i, "")}>
                 {num(leak.day - last + i)}
@@ -232,7 +241,7 @@ function LeakCard({ leak }: { readonly leak: LeakStory }) {
         </thead>
         <tbody>
           {row(t("state.withAll"), leak.withFuture)}
-          {row(t("state.endsOn", { n: num(leak.day) }), leak.without)}
+          {row(t(`state.endsOn${unit}`, { n: num(leak.day) }), leak.without)}
         </tbody>
       </table>
       <p>{t("state.triangles")}</p>
@@ -263,10 +272,13 @@ interface DisagreeProps {
   readonly values: readonly string[];
   readonly onStep: (step: number) => void;
   readonly acts: ReactNode;
+  /** Which rule this is about, if it is another one than the chosen one. */
+  readonly about: string | null;
 }
 
-export function DisagreeView({ judgement, paid, truth, values, onStep, acts }: DisagreeProps) {
+export function DisagreeView({ judgement, paid, truth, values, onStep, acts, about }: DisagreeProps) {
   const { t, rich, pct, num } = useWords();
+  const deciding = judgement.methods.filter((method) => method.decides);
   return (
     <StateView
       title={t("state.disagree")}
@@ -285,13 +297,14 @@ export function DisagreeView({ judgement, paid, truth, values, onStep, acts }: D
       <p>
         {rich("state.disagreeText", {
           p: pct(paid),
-          k: num(judgement.methods.filter((method) => method.againstLuck).length),
-          n: num(judgement.methods.length),
+          k: num(deciding.filter((method) => method.againstLuck).length),
+          n: num(deciding.length),
         })}
       </p>
       <p>
         <b>{t("state.disagreeLuck")}</b>
       </p>
+      {about !== null && <p className="fine">{about}</p>}
     </StateView>
   );
 }

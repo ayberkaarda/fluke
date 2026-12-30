@@ -195,6 +195,14 @@
       }
     }
 
+    .o7 {
+      margin-top: 18px;
+    }
+
+    .lesson p + p {
+      margin-top: 8px;
+    }
+
     .pileh {
       display: flex;
       align-items: baseline;
@@ -333,8 +341,12 @@
         border-radius: 0;
       }
 
-      .o8 {
+      .o7 {
         order: 11;
+      }
+
+      .o8 {
+        order: 12;
         padding-bottom: 20px;
       }
 

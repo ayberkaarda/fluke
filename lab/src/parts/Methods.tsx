@@ -42,6 +42,38 @@ interface Props {
   readonly judgement: Judgement;
 }
 
+/** The methods that decide, with their values. It stands beside every verdict. */
+export function Deciders({ judgement }: Props) {
+  const { t, dec } = useWords();
+  return (
+    <section className="deciders" aria-label={t("decide.title")}>
+      <dl>
+        {judgement.methods
+          .filter((method) => method.decides)
+          .map((method) => {
+            const turned = method.name === "deflated Sharpe ratio";
+            const [value, limit] = turned
+              ? [1 - method.value, 1 - method.threshold]
+              : [method.value, method.threshold];
+            return (
+              <div key={method.name}>
+                <dt>{t(KEYS[method.name])}</dt>
+                <dd>
+                  <b className="num">{dec(value, 3)}</b> {t(method.againstLuck ? "says.beyond" : "says.luck")}
+                  <small>
+                    {t(turned ? "decide.under" : "decide.over", {
+                      x: dec(limit),
+                    })}
+                  </small>
+                </dd>
+              </div>
+            );
+          })}
+      </dl>
+    </section>
+  );
+}
+
 /** Name, value and limit. For "The numbers behind it". */
 export function MethodsTable({ judgement }: Props) {
   const { t } = useWords();

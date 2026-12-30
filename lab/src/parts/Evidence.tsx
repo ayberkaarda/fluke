@@ -3,11 +3,12 @@ import { Chart } from "../charts/Chart.tsx";
 import { type CurveView, drawCurve } from "../charts/curve.ts";
 import { drawPile } from "../charts/pile.ts";
 import type { Stage } from "../charts/stage.ts";
-import type { LuckResult, MarketInfo } from "../engine/api.ts";
+import type { LuckResult, MarketInfo, Rule } from "../engine/api.ts";
 import { useStill, useWords, type Words } from "../lab/context.tsx";
 import { above, total } from "../lab/questions.ts";
 import { NEW_RETURNS } from "../lab/scenes.ts";
-import type { StudyView } from "../lab/useStudy.ts";
+import { settings } from "../lab/rules.ts";
+import type { Pictured, StudyView } from "../lab/useStudy.ts";
 
 /** How long old and new data are, in words. Made-up markets have three and two years. */
 export function spans(market: MarketInfo | null, { t, num }: Words): readonly [string, string] {
@@ -22,10 +23,52 @@ export function daily(market: MarketInfo): boolean {
   return market.barsPerYear < 400 && market.barsPerYear > 200;
 }
 
-/** What luck reaches with as many tries as this step has counted. */
-export function luckAt(view: StudyView, always: boolean): LuckResult | null {
+/** The end of the names of texts that speak of days. Prices by the hour are counted in bars. */
+export function unitOf(market: MarketInfo | null): "" | ".bar" {
+  return market === null || market.source === "synthetic" || daily(market) ? "" : ".bar";
+}
+
+/** The picture of luck that belongs to this step: under the same costs, and on the same data. */
+export function luckAt(view: StudyView, wide: boolean): Pictured | null {
   if (view.step === 4) return view.fresh;
-  return view.step < 3 && !always ? view.single : view.many;
+  if (view.step < 2) return view.free;
+  return view.step === 2 && !wide ? view.single : view.many;
+}
+
+/** The kind of a rule and its settings, in words. */
+export function nameFor(rule: Rule, unit: "" | ".bar", { t, num, dec }: Words): string {
+  if (rule.family === "coin-flips") return t("race.winner", { n: num(rule.coin + 1) });
+  const [a, b] = settings(rule);
+  const kind = t(`build.${rule.family}`);
+  const length = (value: number) => t(`build.days${unit}`, { n: num(value) });
+  if (rule.family === "crossings") return t("judged.name2", { kind, a: length(a), b: length(b) });
+  if (rule.family === "band-reversal")
+    return t("judged.name2", {
+      kind,
+      a: length(a),
+      b: t("build.deviations", { n: dec(b, 1) }),
+    });
+  return t("judged.name", { kind, a: length(a) });
+}
+
+/** Names both rules if the verdict is about another one than the visitor has chosen. */
+export function otherText(view: StudyView, words: Words): string | null {
+  if (!view.other) return null;
+  const unit = unitOf(view.checked?.market ?? null);
+  return words.t("judged.other", {
+    name: nameFor(view.run.rule, unit, words),
+    mine: nameFor(view.asked, unit, words),
+  });
+}
+
+/** Why the engine counts another number of tries than there are settings in the picture of luck. */
+export function countText(view: StudyView, seen: number, { t, num }: Words): string | null {
+  const { trials, many, free } = view;
+  const settings = (many ?? free)?.settings;
+  if (trials === null || settings === undefined || trials === settings) return null;
+  const c = num(trials);
+  if (trials > seen) return t("count.before", { c });
+  return trials > settings ? t("count.peek", { c, s: num(settings) }) : t("count.same", { c });
 }
 
 /** The return that stands on the axis of the pile at this step. */
@@ -42,9 +85,10 @@ interface CurveProps {
   readonly market: MarketInfo | null;
   /** Milliseconds of one change. */
   readonly time: number;
+  readonly busy?: boolean;
 }
 
-export function RuleCurve({ view, market, time }: CurveProps) {
+export function RuleCurve({ view, market, time, busy = false }: CurveProps) {
   const words = useWords();
   const still = useStill();
   const seen = useRef<Float64Array | null>(null);
@@ -68,8 +112,8 @@ export function RuleCurve({ view, market, time }: CurveProps) {
         later: checked === null ? [] : [checked.paid.capital],
         fresh: isOpen ? opened.fresh.capital : null,
         freshReturns: market?.finalReturns ?? NEW_RETURNS,
-        band: step > 2 ? (many?.band ?? null) : null,
-        freshBand: isOpen ? (fresh?.band ?? null) : null,
+        band: step > 2 ? (many?.luck.band ?? null) : null,
+        freshBand: isOpen ? (fresh?.luck.band ?? null) : null,
         lost,
         sayLost: step === 1,
         growing: step === 4,
@@ -97,38 +141,46 @@ export function RuleCurve({ view, market, time }: CurveProps) {
 
   const last = now[now.length - 1] ?? 1;
   const p = words.pct(last - 1);
-  const label =
-    isOpen
-      ? words.t("chart.curveOpen", { p, q: words.pct(total(opened.fresh)) })
-      : words.t("chart.curve", { p });
-  return <Chart draw={draw} label={label} change={`${String(step)} ${String(now.length)} ${String(last)}`} time={still ? 0 : time} className="curve" />;
+  const label = isOpen
+    ? words.t("chart.curveOpen", { p, q: words.pct(total(opened.fresh)) })
+    : words.t("chart.curve", { p });
+  return (
+    <Chart
+      draw={draw}
+      label={label}
+      change={`${String(step)} ${String(now.length)} ${String(last)}`}
+      time={still ? 0 : time}
+      className="curve"
+      busy={busy}
+    />
+  );
 }
 
 interface PileProps {
   readonly luck: LuckResult | null;
   readonly value: number;
-  readonly extent?: readonly [number, number];
+  readonly busy?: boolean;
 }
 
-export function Pile({ luck, value, extent }: PileProps) {
+export function Pile({ luck, value, busy = false }: PileProps) {
   const words = useWords();
   const list = luck?.best ?? NONE;
-  const low = extent?.[0];
-  const high = extent?.[1];
   const draw = useCallback(
     (stage: Stage) => {
-      const text = { rule: words.t("chart.thisRule", { p: words.pct(value) }), pct: (share: number) => words.pct(share) };
-      if (low === undefined || high === undefined) drawPile(stage, list, value, text);
-      else drawPile(stage, list, value, text, [low, high]);
+      drawPile(stage, list, value, {
+        rule: words.t("chart.thisRule", { p: words.pct(value) }),
+        pct: (share) => words.pct(share),
+        beyond: (count, end) => words.t("chart.beyond", { n: words.num(count), p: end }),
+      });
     },
-    [words, list, value, low, high],
+    [words, list, value],
   );
   const label = words.t("chart.pile", {
     n: words.num(list.length),
     k: words.num(above(list, value)),
     p: words.pct(value),
   });
-  return <Chart draw={draw} label={label} className="pile" />;
+  return <Chart draw={draw} label={label} className="pile" busy={busy} />;
 }
 
 const NONE = new Float64Array(0);

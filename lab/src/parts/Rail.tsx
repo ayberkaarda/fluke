@@ -6,7 +6,7 @@ export const STEPS = [1, 2, 3, 4, 5] as const;
 const NAMES = ["rail.1", "rail.2", "rail.3", "rail.4", "rail.5"] as const;
 
 /** What each step says once it was reached. A step that was not reached says "not yet". */
-export function railValues(view: StudyView, tries: number, words: Words): readonly string[] {
+export function railValues(view: StudyView, words: Words): readonly string[] {
   const { t, pct, num } = words;
   const { step, checked, opened, run, single, many } = view;
   const swap = (a: string, b: string) => `${a} \u2192 ${b}`;
@@ -20,10 +20,13 @@ export function railValues(view: StudyView, tries: number, words: Words): readon
   const values = [
     checked.leak === null ? t("rail.noneFound") : swap(pct(total(run.gross)), known),
     swap(known, pct(paid)),
-    tries === 1
-      ? t("rail.oneTry")
-      : t("rail.tries", { a: num(above(single?.best ?? [], paid)), b: num(above(many?.best ?? [], paid)) }),
-    opened?.again === true ? t("rail.again", { x: freshText }) : freshText,
+    single === null || many === null
+      ? later
+      : t("rail.tries", {
+          a: num(above(single.luck.best, paid)),
+          b: num(above(many.luck.best, paid)),
+        }),
+    opened?.fresh != null && !opened.isNew ? t("rail.again", { x: freshText }) : freshText,
     verdict === undefined || verdict.kind === "no-verdict"
       ? t("rail.none")
       : isSplit(verdict)
