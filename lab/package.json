@@ -12,6 +12,7 @@
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
     "e2e": "playwright test",
+    "site": "playwright test --config site/playwright.config.ts",
     "bench": "vite build --config parity/vite.config.ts && node parity/speed.ts"
   },
   "dependencies": {

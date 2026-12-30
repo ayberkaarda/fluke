@@ -12,25 +12,30 @@ on:
 permissions:
   contents: read
 
-# A deployment that has begun is not stopped half way.
+# A deployment that has begun is not stopped half way, and one that waits is not replaced: the check of an older commit
+# that ended later would push out the newest one and then publish nothing.
 concurrency:
   group: pages
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   build:
     # A pull request from a branch with the name main is none of these.
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
-      # Without it the page would say that there is no forecast yet, and nobody would notice.
-      - name: The forecast has to be there
-        run: test -s lab/public/data/forecast.json
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.9
+          enable-cache: false
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: just@1.60.0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.30.1
@@ -39,9 +44,9 @@ jobs:
           node-version: 26.15.1
           package-manager-cache: false
       - run: pnpm --dir lab install --frozen-lockfile
-      # The page finds its files from any folder, so /fluke/ is not named here.
-      - run: pnpm --dir lab build
-      - run: python3 scripts/release.py check-site
+      - run: pnpm --dir lab exec playwright install --with-deps chromium-headless-shell firefox
+      # Fails without the forecast of the study, and opens it in browsers below /fluke/. These files are published.
+      - run: just site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: lab/dist

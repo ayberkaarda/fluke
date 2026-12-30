@@ -1,17 +1,16 @@
 """Packs, tries and describes what a release offers. All of it lies in dist/.
 
-    python scripts/release.py packages       wheel and sdist, with a look at what is inside
-    python scripts/release.py try FILE       install one of them in a clean environment and use it
-    python scripts/release.py check-site     fail if lab/dist is not fit to be published
-    python scripts/release.py site           lab/dist as a zip file
-    python scripts/release.py checksums      SHA256SUMS of all files that are there
-    python scripts/release.py notes TAG      the part of CHANGELOG.md for the version of the project
+`uv run python -m scripts.release` and one of these:
 
-It needs only Python, and uv for the first two.
+    packages     wheel and sdist, with a look at what is inside
+    try FILE     install one of them in a clean environment and use it
+    check-site   fail if lab/dist is not fit to be published
+    site         lab/dist as a zip file
+    checksums    SHA256SUMS of all files that are there
+    notes TAG    the part of CHANGELOG.md for the version of the project
 """
 
 import hashlib
-import json
 import os
 import re
 import subprocess
@@ -23,10 +22,12 @@ import zipfile
 from pathlib import Path
 from typing import Final
 
+from studies import lab_forecast
+
 ROOT: Final = Path(__file__).resolve().parent.parent
 DIST: Final = ROOT / "dist"
 NOTICES: Final = ("LICENSE", "THIRD-PARTY-NOTICES.md")
-SITE: Final = ("index.html", "licenses.txt", "data/forecast.json")
+SITE: Final = ("index.html", "404.html", "LICENSE.txt", "licenses.txt", "data/forecast.json")
 KINDS: Final = (".whl", ".gz", ".zip")
 
 SITE_README: Final = """Fluke {version}, the lab
@@ -36,7 +37,8 @@ These are the files of a static page. Any web server can offer them, in a folder
     python -m http.server --bind 127.0.0.1
 
 Then open http://127.0.0.1:8000. Browsers do not run the page from a file:// address. Nothing is
-sent to a server. licenses.txt has the licences of what is in the page.
+sent to a server. LICENSE.txt is the licence of Fluke, and licenses.txt has the ones of what else is
+in the page.
 
 This is a tool for learning statistics. It gives no investment advice.
 """
@@ -132,21 +134,17 @@ def site_files(folder: Path) -> dict[str, bytes]:
     for needed in SITE:
         if needed not in files:
             sys.exit(f"{folder.name} has no {needed}")
-    try:
-        forecast = json.loads(files["data/forecast.json"])
-        fits = forecast["version"] == 1 and len(forecast["periods"]) > 0
-    except (ValueError, KeyError, TypeError):
-        fits = False
-    if not fits:
-        sys.exit("data/forecast.json is not a forecast of version 1")
+    if files["data/forecast.json"] != lab_forecast.text().encode():
+        sys.exit("data/forecast.json is not the one of the study: python -m studies.lab_forecast")
+    if files["LICENSE.txt"] != (ROOT / "LICENSE").read_bytes():
+        sys.exit("LICENSE.txt is not the licence of Fluke")
     return files
 
 
 def site() -> None:
     """Pack the lab. The times are left out, so the same files make the same archive."""
     files = site_files(ROOT / "lab" / "dist")
-    files.pop("404.html", None)  # It leads to the address of the published lab.
-    files["LICENSE"] = (ROOT / "LICENSE").read_bytes()
+    files.pop("404.html")  # It leads to the address of the published lab.
     files["README.txt"] = SITE_README.format(version=version()).encode()
     name = f"fluke-lab-{version()}"
     DIST.mkdir(exist_ok=True)
