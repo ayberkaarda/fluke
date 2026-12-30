@@ -256,6 +256,7 @@ test("times are read as in Python", () => {
 
 const FORECAST = {
   version: 1, unit: "week", first: 700, commit: "abc", seed: 1, always_up: { answered: 10, right: 5 },
+  opinions: { answered: 4, right: 3 }, learned: 700,
   periods: [{ result: 0.01, ranges: [{ promised: 0.9, low: -0.1, high: 0.1 }], rise: { low: 0.4, high: 0.6 }, opinion: "none" }],
   coverage: [{ regime: "all", promised: 0.9, kept: 9, periods: 10 }],
   abstention: [{ answered: 5, right: 3 }],
@@ -268,6 +269,7 @@ test("a forecast that contradicts itself is refused, and one of another version 
   expect(read({ periods: [{ ...period, ranges: [{ promised: 0.9, low: 1, high: -1 }] }] })).toBe("unreadable");
   expect(read({ periods: [{ ...period, rise: { low: 0.9, high: 0.1 } }] })).toBe("unreadable");
   expect(read({ always_up: { answered: 1, right: 5 } })).toBe("unreadable");
+  expect(read({ opinions: { answered: 1, right: 5 } })).toBe("unreadable");
   expect(read({ abstention: [{ answered: 1, right: 5 }] })).toBe("unreadable");
   expect(read({ coverage: [{ ...FORECAST.coverage[0], kept: 90 }] })).toBe("unreadable");
   expect(read({ version: 2 })).toBe("missing");

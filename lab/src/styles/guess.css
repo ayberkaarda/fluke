@@ -1,0 +1,197 @@
+@layer components {
+  .guessing {
+    .stage {
+      padding-bottom: 24px;
+    }
+
+    .ask {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+
+      p {
+        font-size: var(--lead);
+      }
+    }
+
+    .guess {
+      display: flex;
+      gap: 20px;
+      margin-top: 10px;
+
+      .btn {
+        flex-direction: column;
+        gap: 4px;
+        width: 172px;
+        height: 172px;
+        padding: 0;
+        border-width: 4px;
+        background: #fff;
+        font-size: 32px;
+        font-weight: 800;
+
+        small {
+          font-size: 15px;
+          font-weight: 600;
+        }
+      }
+
+      .btn[aria-pressed="true"] {
+        border-color: var(--color-mark);
+        border-style: solid;
+        background: var(--color-mark);
+        color: #fff;
+      }
+    }
+
+    .stage > .curve {
+      height: 410px;
+    }
+
+    .low {
+      display: grid;
+      grid-template-columns: 408px minmax(0, 1fr);
+      gap: 0 64px;
+      min-height: 372px;
+      padding-block: 24px 20px;
+    }
+
+    .answer {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
+    .answer .big {
+      color: var(--color-mark);
+      font-size: 64px;
+      font-weight: 900;
+      line-height: 1;
+    }
+
+    .q {
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .pile {
+      height: 250px;
+      margin-top: 8px;
+    }
+
+    .shows {
+      margin: 18px 0 8px;
+    }
+
+    .wait {
+      max-width: 560px;
+
+      p {
+        margin-top: 8px;
+      }
+    }
+
+    .score {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+
+      li {
+        min-width: 60px;
+        padding: 6px 10px;
+        border: 2px solid var(--color-ink);
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.2;
+        text-align: center;
+      }
+
+      .now {
+        background: var(--color-ink);
+        color: #fff;
+      }
+
+      b {
+        display: block;
+        font-size: 17px;
+      }
+    }
+
+    @media (max-width: 1099px) {
+      .low {
+        grid-template-columns: 330px minmax(0, 1fr);
+        gap: 0 32px;
+      }
+
+      .guess .btn {
+        width: 150px;
+        height: 150px;
+        font-size: 28px;
+      }
+    }
+
+    @media (max-width: 899px) {
+      .stage {
+        gap: 12px;
+        padding-bottom: 16px;
+      }
+
+      .ask {
+        display: contents;
+
+        p {
+          font-size: 17px;
+        }
+      }
+
+      .stage > .curve {
+        order: 2;
+        height: 280px;
+      }
+
+      .guess {
+        order: 3;
+        gap: 12px;
+        margin: 0;
+
+        .btn {
+          flex: 1;
+          width: auto;
+          height: 84px;
+        }
+      }
+
+      .low {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        min-height: 0;
+      }
+
+      .answer .big {
+        font-size: 52px;
+      }
+
+      .pile {
+        height: 220px;
+      }
+
+      .answer .main {
+        width: 100%;
+      }
+
+      .score {
+        align-self: stretch;
+      }
+
+      .score li {
+        flex: 1;
+        min-width: 56px;
+        padding: 6px 4px;
+      }
+    }
+  }
+}

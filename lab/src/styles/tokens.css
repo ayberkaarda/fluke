@@ -1,0 +1,159 @@
+@font-face {
+  font-family: Gabarito;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("/gabarito.woff2") format("woff2");
+}
+
+@theme {
+  --font-sans: Gabarito, "Trebuchet MS", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, Consolas, Menlo, monospace;
+  --color-ink: #2e0f38;
+  --color-lift: #4a2456;
+  --color-sun: #ffcb2e;
+  --color-dawn: #ffdf7e;
+  --color-mark: #b0005a;
+  --color-mist: #f3e9f5;
+}
+
+@layer base {
+  :root {
+    --edge: clamp(16px, 3.9vw, 56px);
+    --out: cubic-bezier(0.22, 0.8, 0.3, 1);
+    --lead: 18px;
+    --small: 15px;
+    --note: 14px;
+  }
+
+  html {
+    background: #fff;
+    color: var(--color-ink);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    /* A focused control is never hidden by the permanent line at the bottom. */
+    scroll-padding: 16px 0 56px;
+  }
+
+  body {
+    font-size: 17px;
+    line-height: 1.42;
+    overflow-wrap: break-word;
+  }
+
+  h1 {
+    font-size: clamp(34px, 3.4vw, 50px);
+    font-weight: 800;
+    line-height: 1.04;
+    text-wrap: balance;
+  }
+
+  h2 {
+    font-size: clamp(24px, 2vw, 30px);
+    font-weight: 800;
+    line-height: 1.1;
+    text-wrap: balance;
+  }
+
+  h3 {
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  a {
+    text-decoration: underline;
+  }
+
+  b,
+  strong {
+    font-weight: 700;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-mark);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+
+  /* Headings take the focus after a change of place, so that a screen reader starts there. */
+  h1:focus {
+    outline: none;
+  }
+
+  table {
+    width: 100%;
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  caption {
+    padding-bottom: 6px;
+    font-weight: 700;
+    text-align: left;
+  }
+
+  th,
+  td {
+    padding: 8px 0 8px 12px;
+    border-top: 1px solid var(--color-ink);
+    font-weight: 500;
+    text-align: right;
+    vertical-align: top;
+  }
+
+  th:first-child,
+  td:first-child {
+    padding-left: 0;
+    text-align: left;
+  }
+
+  thead th,
+  thead td {
+    border-top: 0;
+    font-weight: 700;
+    line-height: 1.2;
+    vertical-align: bottom;
+  }
+
+  @media (max-width: 500px) {
+    table {
+      font-size: 15px;
+    }
+
+    th,
+    td {
+      padding-left: 8px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+@layer components {
+  .num {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .raw {
+    font: 500 14px/1.4 var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  .tablebox {
+    overflow-x: auto;
+  }
+}

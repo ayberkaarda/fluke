@@ -1,0 +1,159 @@
+@layer components {
+  .cast {
+    .stage {
+      padding-bottom: 24px;
+    }
+
+    .say h1 {
+      font-size: 44px;
+    }
+
+    .weeks {
+      height: 470px;
+    }
+
+    .cap {
+      display: none;
+    }
+
+    .week {
+      display: block;
+      font-weight: 700;
+
+      span {
+        display: flex;
+        justify-content: space-between;
+      }
+    }
+
+    .read {
+      display: grid;
+      gap: 12px;
+      padding-top: 12px;
+      border-top: 2px solid var(--color-ink);
+
+      dt {
+        font-size: 16px;
+        font-weight: 600;
+      }
+
+      dd {
+        font-size: 27px;
+        font-weight: 800;
+        line-height: 1.12;
+      }
+
+      small {
+        display: block;
+        margin-top: 2px;
+        font-size: 16px;
+        font-weight: 500;
+        line-height: 1.35;
+      }
+
+      small .num {
+        font-weight: 700;
+      }
+    }
+
+    .facts {
+      background: var(--color-ink);
+      color: #fff;
+
+      dl {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px 32px;
+        padding-block: 16px;
+      }
+
+      dl > div {
+        display: flex;
+        flex-direction: column-reverse;
+        justify-content: flex-end;
+      }
+
+      dt {
+        font-size: 16px;
+      }
+
+      dd {
+        font-size: 30px;
+        font-weight: 800;
+        line-height: 1.1;
+      }
+    }
+
+    .low {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px 64px;
+      padding-block: 28px;
+
+      section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+      }
+    }
+
+    .pile {
+      height: 250px;
+      margin-top: 8px;
+    }
+
+    @media (max-width: 1099px) {
+      .low {
+        gap: 24px 32px;
+      }
+    }
+
+    @media (max-width: 899px) {
+      .stage {
+        gap: 12px;
+        padding-bottom: 20px;
+      }
+
+      .say {
+        display: contents;
+
+        h1 {
+          font-size: 34px;
+        }
+      }
+
+      .weeks {
+        order: 2;
+        height: 310px;
+      }
+
+      .cap {
+        display: block;
+        order: 2;
+        font-size: 15px;
+        line-height: 1.35;
+      }
+
+      .week {
+        order: 3;
+      }
+
+      .read {
+        order: 4;
+      }
+
+      .facts dl {
+        grid-template-columns: 1fr;
+      }
+
+      .facts dd {
+        font-size: 26px;
+      }
+
+      .low {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+  }
+}
