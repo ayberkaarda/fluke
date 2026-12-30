@@ -218,6 +218,23 @@ def test_a_leak_shows_what_is_left_without_the_future(ledger: Ledger) -> None:
     assert step.after.value < 1.5
 
 
+def test_a_leak_that_earns_the_same_at_every_bar_is_still_the_reason(ledger: Ledger) -> None:
+    """Without costs such a result has no Sharpe ratio, so there is no step to show."""
+
+    def next_move(bars: Bars) -> Floats:
+        close = bars.close
+        return np.append(np.sign(np.diff(close)), 0.0)
+
+    prices = world(bars=600)
+    moves = np.where(np.arange(599) % 2, 1.01, 0.99)
+    close = 100 * np.cumprod(np.append(1.0, moves))
+    bars = dataclasses.replace(prices.bars, open=close, high=close, low=close, close=close)
+    found = audit(dataclasses.replace(prices, bars=bars), SingleRule(next_move, "x"), LOW, ledger)
+    assert isinstance(found, NoVerdict)
+    assert found.reason is Reason.LEAK
+    assert found.steps == ()
+
+
 def test_point_in_time_changes_nothing_for_an_honest_rule() -> None:
     prices = world(bars=300)
     rule = Momentum((3, 7))

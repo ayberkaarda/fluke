@@ -11,7 +11,8 @@
     "types": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "bench": "vite build --config parity/vite.config.ts && node parity/speed.ts"
   },
   "dependencies": {
     "comlink": "4.4.2",
