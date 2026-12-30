@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from fluke.compiled import Flags, Floats
 
 type Times = NDArray[np.datetime64]
+type Marks = NDArray[np.uint64]
 
 COLUMNS: Final = ("open", "high", "low", "close", "volume")
 MAX_BARS: Final = 2_000_000
@@ -90,9 +91,31 @@ class Bars:
             digest.update(getattr(self, name).tobytes())
         return digest.hexdigest()
 
+    def marks(self) -> Marks:
+        """A number for each return that is not 0, made of its time and its size.
+
+        They tell whether two series share bars, whatever their names and their lengths. A price
+        that was multiplied by a constant gives the same marks.
+        """
+        returns = self.returns()
+        moved = returns != 0
+        time = self.time[1:][moved].astype(np.int64).astype(np.uint64)
+        size = np.round(returns[moved] * 1e9).astype(np.int64).astype(np.uint64)
+        return _mixed(_mixed(time) ^ size)
+
     def returns(self) -> Floats:
         """The relative change from each close to the next, one value less than there are bars."""
         return self.close[1:] / self.close[:-1] - 1.0
+
+
+def _mixed(values: Marks) -> Marks:
+    """Spread the numbers evenly, so that the same ones are found and others hardly ever agree.
+
+    This is the last step of the generator SplitMix64. It is no protection against intent.
+    """
+    values = (values ^ (values >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+    values = (values ^ (values >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+    return values ^ (values >> np.uint64(31))
 
 
 def _first(flags: Flags) -> int:
