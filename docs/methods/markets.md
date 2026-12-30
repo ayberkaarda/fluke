@@ -46,7 +46,7 @@ A null world has the returns of a given market in another order, so there is not
 | Method | Keeps | Destroys |
 |---|---|---|
 | Permutation | every single return | every dependence in time, clusters of volatility included |
-| Block bootstrap, blocks of fixed length on a circle ([Politis and Romano, 1992](https://www.stat.purdue.edu/docs/research/tech-reports/1991/tr91-03.pdf)) | what happens within a block | dependence longer than a block |
+| Block bootstrap, blocks of fixed length on a circle (Politis and Romano, "A circular block-resampling procedure for stationary data", 1992) | what happens within a block | dependence longer than a block |
 
 Both keep the mean return. A rule that is mostly long still earns it, so compare with buy-and-hold. A signal that is shorter than a block survives in part. A null world of a real market still consists of real returns and must not be passed on either.
 
