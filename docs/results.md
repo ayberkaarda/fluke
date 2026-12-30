@@ -13,6 +13,7 @@ Median of five runs, with the fastest and the slowest in brackets. Measured on 3
 - **Compiling takes about 0.7 s** on the first call after a change of the code and is not part of the figures. Later starts load the compiled code from a file.
 - The run contains costs with slippage, all metrics, the check of every signal, buy-and-hold, and the entry in the trial ledger. Before there was a ledger it took 0.89 s: the checksums of 4 GB of signals need more time than the engine.
 - Since the engine copies every signal, so that a strategy cannot change it after the entry in the ledger, a run takes longer. In direct comparison it was 2.8 s instead of 2.1 s. The computer was in use, which is why the runs differ so much.
+- Since then the ledger also keeps what each variant reached. That took no measurable time in a direct comparison with 2,000 variants.
 - The signals lay ready in memory: 160 different rows of random positions, used again and again, because 10,000 rows would need 4 GB.
 - With moving averages that are computed on the way, the same run takes 4.7 s (4.6 to 5.0 s). The signals of a strategy are computed with one Numba thread, which costs about half a second here.
 - Before there was a ledger, a run took 4.0 s with one thread and 0.94 s with six. More than six threads bring nothing, as the processor has six cores.
