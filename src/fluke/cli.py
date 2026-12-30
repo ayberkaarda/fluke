@@ -15,6 +15,8 @@ from fluke.data.bars import FindingKind, Market
 from fluke.data.checks import moment
 from fluke.data.synthetic import PlantedSignal, SignalKind, Weather, World
 from fluke.data.synthetic import market as make_market
+from fluke.honesty.leakage import LeakReport, Outcome, look_for_leaks
+from fluke.strategies.user import load_strategy
 
 SHOWN: Final = 10
 """Findings that are printed one by one."""
@@ -146,6 +148,68 @@ def data_show(file: Annotated[Path, typer.Argument(exists=True, dir_okay=False)]
         _report(store.load(file))
     except ValueError as error:
         raise _fail(error) from error
+
+
+@app.command("check")
+def check(
+    file: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
+    market: Annotated[
+        Path | None,
+        typer.Option(exists=True, dir_okay=False, help="Prices that `fluke data` kept."),
+    ] = None,
+    cuts: Annotated[
+        int, typer.Option(min=2, help="Places at which the future is taken away.")
+    ] = 50,
+    seed: Annotated[int, typer.Option(min=0, help="Of the invented futures.")] = 0,
+) -> None:
+    """Look for signals that use the future, in a strategy of your own.
+
+    This RUNS THE PYTHON FILE WITH ALL YOUR RIGHTS. There is no sandbox, so check no file that you
+    would not start yourself.
+
+    The file defines `signal(bars)`, which returns one number from -1 to 1 for each bar, or an
+    object `strategy` with several variants. `bars` has time, open, high, low, close and volume.
+    Without --market, two synthetic markets are used.
+
+    Nothing found is no proof: see docs/methods/leakage.md for what cannot be found. No result of
+    the strategy is computed or shown. The exit code is 0 if nothing was found, 3 if the strategy
+    fails the check, and 1 if it could not be checked.
+    """
+    failed = False
+    try:
+        strategy = load_strategy(file)
+        for prices in _markets_for_check() if market is None else [store.load(market)]:
+            report = look_for_leaks(strategy, prices.bars, cuts=cuts, seed=seed)
+            _show_report(prices.name, report)
+            failed |= report.outcome is not Outcome.NOTHING_FOUND
+    except ValueError as error:
+        raise _fail(error) from error
+    if failed:
+        raise typer.Exit(3)
+
+
+def _markets_for_check() -> list[Market]:
+    return [
+        make_market(World(weather=weather, bars=1500, seed=seed))
+        for seed, weather in enumerate((Weather.CLUSTERS, Weather.HEAVY_TAILS))
+    ]
+
+
+def _show_report(market: str, report: LeakReport) -> None:
+    typer.echo(f"{market}: {report.outcome}")
+    typer.echo(f"  {report.variants} variants over {report.bars} bars, {report.runs} runs")
+    if report.skipped:
+        typer.echo(f"  runs that failed because of too few bars and show nothing: {report.skipped}")
+    if report.outcome is Outcome.UNREPEATABLE:
+        typer.echo("  The same bars gave other signals the second time, so nothing can be tested")
+    for title, leak in (("first", report.first), ("largest", report.largest)):
+        if leak is not None:
+            typer.echo(
+                f"  {title}: the signal of variant {leak.variant} at bar {leak.bar} changes by "
+                f"{leak.size:.3g} with the bars from {leak.known} on ({leak.method})"
+            )
+    if report.changes == 0:
+        typer.echo("  The signal never changes in this market, so the check says little")
 
 
 @app.command("bench")

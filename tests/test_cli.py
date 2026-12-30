@@ -86,6 +86,55 @@ def test_downloads_nothing_before_the_terms_are_accepted() -> None:
     assert "data_library.html" in result.output
 
 
+CAUSAL = "import numpy as np\ndef signal(bars):\n    return np.sign(bars.close - bars.open)\n"
+AHEAD = CAUSAL.replace("bars.close - bars.open", "np.append(bars.returns(), 0)")
+
+
+@pytest.mark.parametrize(
+    ("text", "code", "message"),
+    [
+        (CAUSAL, 0, "nothing-found"),
+        (AHEAD, 3, "first: the signal of variant 0 at bar"),
+        (
+            "import numpy as np\ndef signal(bars):\n    return np.random.random(len(bars))",
+            3,
+            "unrep",
+        ),
+        (
+            "import numpy as np\ndef signal(bars):\n    return np.ones(len(bars))",
+            0,
+            "never changes",
+        ),
+        ("def signal(bars):\n    return [2] * len(bars)", 1, "has the signal 2.0 at bar 0"),
+        ("def signal(bars):\n    raise KeyError('x')", 1, "failed with 1500 bars: KeyError"),
+        ("", 1, "must define either"),
+    ],
+)
+def test_check_a_file_of_the_user(tmp_path: Path, text: str, code: int, message: str) -> None:
+    file = tmp_path / "my_strategy.py"
+    file.write_text(text)
+    result = run("check", str(file), "--cuts", "10")
+    assert result.exit_code == code, result.output
+    assert message in result.output
+    assert "Traceback" not in result.output
+
+
+def test_check_with_prices_that_were_kept(tmp_path: Path) -> None:
+    run("data", "synthetic", "--weather", "regimes", "--bars", "300", "--folder", str(tmp_path))
+    file = tmp_path / "my_strategy.py"
+    file.write_text(AHEAD)
+    kept = next(tmp_path.glob("*.parquet"))
+    result = run("check", str(file), "--market", str(kept), "--cuts", "5")
+    assert result.exit_code == 3
+    assert result.output.count("synthetic-") == 1
+
+
+def test_check_says_that_it_runs_the_file_without_a_sandbox() -> None:
+    text = " ".join(run("check", "--help").output.split())
+    assert "no sandbox" in text
+    assert "is no proof" in text
+
+
 def test_bench_takes_more_variants_than_one_block_of_random_positions() -> None:
     result = run("bench", "--variants", "1000", "--bars", "1000", "--repeats", "1")
     assert result.exit_code == 0, result.output
@@ -101,7 +150,8 @@ def test_bench_prints_its_times_and_where_they_come_from() -> None:
 
 
 @pytest.mark.parametrize(
-    "command", ["", "data", "data french", "data csv", "data synthetic", "data show", "bench"]
+    "command",
+    ["", "data", "data french", "data csv", "data synthetic", "data show", "bench", "check"],
 )
 def test_no_help_recommends_anything(command: str) -> None:
     result = run(*command.split(), "--help")
