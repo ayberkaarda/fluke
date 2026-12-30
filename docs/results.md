@@ -28,8 +28,11 @@ Results are the same to the last bit with 1 and 12 threads; a test checks that.
 | Clean strategies with an alarm | 0 of 12 | **0 of 20**, in each of 100 synthetic markets | reached |
 | Blind test at commit `45d02de`: ordinary leaks found | none | **42 of 46 = 91.3 %** (79.2 to 97.6 %) | |
 | Blind test at commit `45d02de`: false alarms | none | **2 of 37 = 5.4 %** (0.7 to 18.2 %) | |
+| Second blind test at commit `7e9a505`: ordinary leaks found | none | **60 of 62 = 96.8 %** (88.8 to 99.6 %) | |
+| Second blind test at commit `7e9a505`: hidden leaks found | none | **10 of 10 = 100 %** (69.2 to 100 %) | |
+| Second blind test at commit `7e9a505`: false alarms | none | **0 of 59 = 0 %** (0 to 6.1 %) | |
 
-Repeat it with `uv run python -m studies.leaks`. The strategies of the first two lines were written together with the detector, so they are no estimate for strategies of others. The blind test was made before the changes that it led to; the intervals are 95 % and exact. A second one with new strategies has not been made yet. See [how it is checked](methods/leakage.md#how-it-is-checked).
+Repeat it with `uv run python -m studies.leaks`. The strategies of the first two lines were written together with the detector, so they are no estimate for strategies of others. The first blind test was made before the changes that it led to. The second one used 133 new strategies of another author, and the detector was not changed after it. In both, one author chose the mix, so it is no sample of real strategies; the intervals are 95 % and exact. The two leaks that the second one missed show gaps that are still open: no built-in market has a jump that comes back, and none has holidays. See [how it is checked](methods/leakage.md#how-it-is-checked).
 
 ## How often the verdict is wrong
 
