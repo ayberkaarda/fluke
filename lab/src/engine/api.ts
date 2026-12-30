@@ -476,6 +476,10 @@ export interface ForecastData {
   readonly abstention: readonly { readonly answered: number; readonly right: number }[];
   /** How often "up" was right each time. */
   readonly alwaysUp: { readonly answered: number; readonly right: number };
+  /** All periods in which the model had an opinion, also those that are not shown. */
+  readonly opinions: { readonly answered: number; readonly right: number };
+  /** Periods before the first forecast, from which the model learned. */
+  readonly learned: number;
   /** The commit and the seed of the study. */
   readonly commit: string;
   readonly seed: number;

@@ -50,6 +50,8 @@ export const Forecast = z.strictObject({
   coverage: z.array(Coverage),
   abstention: z.array(Answers),
   always_up: Answers,
+  opinions: Answers,
+  learned: Count,
   commit: z.string(),
   seed: Count,
 });

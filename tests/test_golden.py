@@ -82,6 +82,8 @@ def test_a_forecast_with_a_range_the_wrong_way_round_is_refused() -> None:
         "coverage": [],
         "abstention": [],
         "always_up": {"answered": 1, "right": 1},
+        "opinions": {"answered": 0, "right": 0},
+        "learned": 0,
         "commit": "0",
         "seed": 0,
     }

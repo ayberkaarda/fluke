@@ -120,5 +120,9 @@ class Forecast(_Part):
     abstention: tuple[Answers, ...]
     """What the direction was worth if the model answers this many times."""
     always_up: Answers
+    opinions: Answers
+    """All periods in which the model had an opinion, also those that are not shown."""
+    learned: Count
+    """Periods before the first forecast, from which the model learned."""
     commit: str
     seed: Count
