@@ -1,3 +1,4 @@
+import dataclasses
 import re
 from pathlib import Path
 
@@ -5,7 +6,8 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from fluke.cli import STUDIES, app
+from fluke.cli import STUDIES, _raced, app
+from fluke.data.bars import Bars
 from fluke.data.synthetic import Weather, World, market
 from fluke.engine import CostModel
 from fluke.race import Race, race
@@ -18,6 +20,10 @@ def test_the_winner_goes_back_into_the_crowd() -> None:
         made = market(World(weather=Weather.CLUSTERS, bars=901, seed=seed))
         result = race(made, 100, 300, COSTS, seed)
         assert result.old.place == 1
+        assert result.old.winner is not None
+        assert result.old.best is not None
+        assert result.old.middle is not None
+        assert result.new.place is not None
         assert result.old.winner == result.old.best > result.old.middle
         assert (result.old.bars, result.new.bars) == (601, 300)
         final = result.verdict.steps[-1].after
@@ -33,7 +39,12 @@ def test_the_winner_goes_back_into_the_crowd() -> None:
 
 def test_the_same_seed_gives_the_same_race() -> None:
     made = market(World(weather=Weather.CLUSTERS, bars=701, seed=1))
-    assert race(made, 20, 100, COSTS, 3) == race(made, 20, 100, COSTS, 3)
+    # Only the time of the opening differs.
+    first, second = (
+        race(made, 20, 100, COSTS, 3).model_dump(exclude={"verdict": {"final_opened"}})
+        for _ in range(2)
+    )
+    assert first == second
 
 
 @pytest.mark.parametrize(
@@ -50,6 +61,22 @@ def test_a_race_without_costs_is_refused() -> None:
     made = market(World(weather=Weather.CLUSTERS, bars=701, seed=1))
     with pytest.raises(ValueError, match="without costs"):
         race(made, 20, 100, CostModel.none(), 0)
+
+
+def test_who_earns_nothing_has_no_place() -> None:
+    made = market(World(weather=Weather.CLUSTERS, bars=701, seed=1))
+    # Without moves there is no slippage, so nothing is earned and nothing is paid.
+    close = np.concatenate([made.bars.close[:560], np.full(141, made.bars.close[559])])
+    flat = dataclasses.replace(made, bars=Bars.from_closes(made.bars.time, close), truth=None)
+    result = race(flat, 20, 100, CostModel(fee=0, spread=0, slippage=0.1), 0)
+    assert result.old.place == 1
+    assert result.old.ranked == 20
+    new = result.new
+    assert (new.winner, new.place, new.ranked, new.best, new.middle) == (None, None, 0, None, None)
+    assert Race.model_validate_json(result.model_dump_json()) == result
+    told = _raced(result)
+    assert "it has no ratio there" in told
+    assert "nan" not in told
 
 
 def test_the_command_tells_the_race() -> None:

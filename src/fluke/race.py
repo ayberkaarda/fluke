@@ -8,6 +8,7 @@ from typing import Final
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 
+from fluke.compiled import Floats
 from fluke.data.bars import Market
 from fluke.engine import CostModel, backtest
 from fluke.honesty.ledger import Ledger
@@ -25,12 +26,15 @@ class Standing(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     bars: int
-    winner: float
-    place: int
-    """1 is the best."""
-    best: float
-    middle: float
-    """Half of the rules are better."""
+    winner: float | None
+    """None if its returns do not vary. Then it has no ratio and no place either."""
+    place: int | None
+    """1 is the best. Only rules with a ratio have one."""
+    ranked: int
+    """How many rules have a ratio."""
+    best: float | None
+    middle: float | None
+    """Half of the rules with a ratio are better."""
 
 
 class Race(BaseModel):
@@ -75,13 +79,7 @@ def race(market: Market, rules: int, new_bars: int, costs: CostModel, seed: int)
         for part in (results.returns[:, : known - 1], results.returns[:, known - 1 :])
     ]
     old, new = (
-        Standing(
-            bars=bars,
-            winner=float(of[verdict.variant]),
-            place=1 + int(np.count_nonzero(of > of[verdict.variant])),
-            best=float(np.nanmax(of)),
-            middle=float(np.nanmedian(of)),
-        )
+        _standing(of, verdict.variant, bars)
         for of, bars in zip(ratios, (known, new_bars), strict=True)
     )
     return Race(
@@ -92,4 +90,18 @@ def race(market: Market, rules: int, new_bars: int, costs: CostModel, seed: int)
         old=old,
         new=new,
         verdict=verdict,
+    )
+
+
+def _standing(ratios: Floats, winner: int, bars: int) -> Standing:
+    own = float(ratios[winner])
+    ranked = ratios[~np.isnan(ratios)]
+    some = len(ranked) > 0
+    return Standing(
+        bars=bars,
+        winner=None if np.isnan(own) else own,
+        place=None if np.isnan(own) else 1 + int(np.count_nonzero(ranked > own)),
+        ranked=len(ranked),
+        best=float(ranked.max()) if some else None,
+        middle=float(np.median(ranked)) if some else None,
     )
