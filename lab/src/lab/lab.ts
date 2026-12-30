@@ -102,6 +102,7 @@ export class Lab {
   #books = new Map<string, Promise<Book>>();
   #openings = new Map<string, Promise<AuditResult>>();
   readonly #deeds: Deed[] = [];
+  readonly #listeners = new Set<() => void>();
 
   constructor(connect: Connect) {
     this.#connect = connect;
@@ -110,10 +111,21 @@ export class Lab {
   engine(): Promise<Engine> {
     this.#engine ??= Promise.resolve()
       .then(() => this.#connect())
+      .then((engine) =>
+        overheard(engine, () => {
+          for (const listener of this.#listeners) listener();
+        }),
+      )
       .catch((cause: unknown) => {
         throw new LabError("worker-missing", { cause });
       });
     return this.#engine;
+  }
+
+  /** Hear of every sign of life of the worker, whoever asked for it. Returns how to stop that. */
+  listen(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
   }
 
   restart(): void {
@@ -410,12 +422,47 @@ export const placeName = (place: Place): string =>
   place.kind === "made" ? JSON.stringify(place.world) : `file ${place.id}`;
 const marketName = (place: Place) => `market ${placeName(place)}`;
 
+/** The same engine, but `sign` is called whenever it reports progress or answers. */
+function overheard(engine: Engine, sign: () => void): Engine {
+  const options = (given: Options = {}): Options => ({
+    ...given,
+    onProgress: (progress) => {
+      sign();
+      given.onProgress?.(progress);
+    },
+  });
+  const heard = <T>(answer: Promise<T>): Promise<T> => answer.finally(sign);
+  return {
+    openStudy: () => heard(engine.openStudy()),
+    count: (study, market) => heard(engine.count(study, market)),
+    makeMarket: (world, given) => heard(engine.makeMarket(world, options(given))),
+    truth: (market) => heard(engine.truth(market)),
+    readCsv: (file, name, given) => heard(engine.readCsv(file, name, options(given))),
+    run: (request, given) => heard(engine.run(request, options(given))),
+    race: (request, given) => heard(engine.race(request, options(given))),
+    luck: (request, given) => heard(engine.luck(request, options(given))),
+    lookAhead: (request, given) => heard(engine.lookAhead(request, options(given))),
+    audit: (request, given) => heard(engine.audit(request, options(given))),
+    forecast: () => heard(engine.forecast()),
+    forget: (market) => heard(engine.forget(market)),
+    close: () => {
+      engine.close();
+    },
+  };
+}
+
+interface Watch {
+  /** One worker answers all questions, one after the other. So a question also waits while another
+   * one is worked on, and only silence towards everybody means that the worker is gone. */
+  readonly lab?: Lab;
+  readonly onProgress?: (progress: Progress) => void;
+}
+
 /** Run a question, and give up if the worker is silent for too long. */
 export function watched<T>(
   ask: (options: Options) => Promise<T>,
   outer: AbortSignal,
-  onProgress?: (progress: Progress) => void,
-  patience: number = PATIENCE,
+  { lab, onProgress }: Watch = {},
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const inner = new AbortController();
@@ -425,9 +472,13 @@ export function watched<T>(
       timer = setTimeout(() => {
         reject(new LabError("worker-timeout"));
         inner.abort();
-      }, patience);
+      }, PATIENCE);
     };
+    const deafen = lab?.listen(() => {
+      if (!inner.signal.aborted) wait();
+    });
     const stop = () => {
+      deafen?.();
       clearTimeout(timer);
       inner.abort();
     };
@@ -445,6 +496,7 @@ export function watched<T>(
         reject(cause instanceof LabError ? cause : new LabError("worker-failed", { cause }));
       })
       .finally(() => {
+        deafen?.();
         clearTimeout(timer);
         outer.removeEventListener("abort", stop);
       });

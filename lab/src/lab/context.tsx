@@ -156,8 +156,11 @@ export function useAsk<T>(
       watched(
         (options) => latest.current(lab, options),
         control.signal,
-        (progress) => {
-          set({ progress });
+        {
+          lab,
+          onProgress: (progress) => {
+            set({ progress });
+          },
         },
       )
         .then(

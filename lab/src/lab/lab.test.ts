@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import type { Engine, Judgement, Method, MethodName, Options } from "../engine/api.ts";
+import type { AuditRequest, Engine, Judgement, Method, MethodName, Options } from "../engine/api.ts";
 import { standin } from "../../standin/engine.ts";
 import { addMany, checkNow, isChecked, openBench, pick, pickFamily, setPeek, slide, untried } from "./bench.ts";
 import { formatFor } from "./format.ts";
@@ -324,6 +324,33 @@ test("the page waits as long as there is progress, and gives up after silence", 
   await vi.advanceTimersByTimeAsync(1001);
   expect(end.mock.calls[0]?.[0]).toBeInstanceOf(LabError);
   expect(end.mock.calls[0]?.[0]).toMatchObject({ trouble: "worker-timeout" });
+});
+
+test("a question that waits behind another one takes the work on that one as a sign of life", async () => {
+  vi.useFakeTimers();
+  const engine = standin();
+  let tell: (() => void) | undefined;
+  engine.audit = (_, options) => {
+    tell = () => options?.onProgress?.({ stage: "tests", done: 1, total: 2 });
+    return new Promise<never>(() => undefined);
+  };
+  const lab = new Lab(() => engine);
+  void (await lab.engine()).audit({} as AuditRequest);
+  const answer = watched(() => new Promise<never>(() => undefined), new AbortController().signal, { lab });
+  const end = vi.fn();
+  answer.catch(end);
+  for (let i = 0; i < 4; i++) {
+    await vi.advanceTimersByTimeAsync(9000);
+    tell?.();
+  }
+  expect(end).not.toHaveBeenCalled();
+  // An answer to anybody is a sign as well.
+  await vi.advanceTimersByTimeAsync(9000);
+  await (await lab.engine()).openStudy();
+  await vi.advanceTimersByTimeAsync(9000);
+  expect(end).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1001);
+  expect(end).toHaveBeenCalledOnce();
 });
 
 test("lines of a file are plain, short text without hidden characters", async () => {

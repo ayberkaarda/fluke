@@ -84,10 +84,14 @@ export function PricesPage({ state, onState, onBuild }: Props) {
         await refuse([{ line: null, code: "file-too-large" }], 0);
         return;
       }
-      const answer = await watched(async (options) => {
-        const engine = await lab.engine();
-        return engine.readCsv(file, file.name, options);
-      }, control.signal);
+      const answer = await watched(
+        async (options) => {
+          const engine = await lab.engine();
+          return engine.readCsv(file, file.name, options);
+        },
+        control.signal,
+        { lab },
+      );
       if (answer.kind === "refused") {
         await refuse(answer.problems, answer.more);
         return;
@@ -103,15 +107,18 @@ export function PricesPage({ state, onState, onBuild }: Props) {
       await watched(
         (options) => luckOf(lab, place, [start("crossings", false)], "search", options),
         control.signal,
-        (progress) => {
-          if (progress.stage !== "luck") return;
-          if (progress.values !== undefined) {
-            const longer = new Float64Array(values.length + progress.values.length);
-            longer.set(values);
-            longer.set(progress.values, values.length);
-            values = longer;
-          }
-          set({ kind: "working", name: file.name, done: progress.done, values });
+        {
+          lab,
+          onProgress: (progress) => {
+            if (progress.stage !== "luck") return;
+            if (progress.values !== undefined) {
+              const longer = new Float64Array(values.length + progress.values.length);
+              longer.set(values);
+              longer.set(progress.values, values.length);
+              values = longer;
+            }
+            set({ kind: "working", name: file.name, done: progress.done, values });
+          },
         },
       );
       moved.current = true;
