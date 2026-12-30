@@ -131,6 +131,16 @@ test.describe("building a rule", () => {
     expect((await asked(page)).filter((one) => one === "open")).toHaveLength(1);
   });
 
+  test("whoever goes on before a search has ended is not thrown back by its result", async ({ page }) => {
+    await open(page, "build", "?delay=700");
+    await page.getByRole("button", { name: "Try 20 more at random" }).click();
+    await page.locator(".beside .main").click();
+    await expect(page.locator(".rail button").first()).toHaveAttribute("aria-current", "step");
+    await expect(page.locator(".tally .n b")).toHaveText("21");
+    await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+    await expect(page.locator(".rail button").first()).toHaveAttribute("aria-current", "step");
+  });
+
   test("the words follow a slider only together with the picture", async ({ page }) => {
     await open(page, "build", "?delay=400");
     const slider = page.getByRole("slider").first();

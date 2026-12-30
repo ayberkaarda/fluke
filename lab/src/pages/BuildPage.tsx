@@ -129,6 +129,8 @@ export function BuildPage({ bench, onBench, onSwitch }: Props) {
   /** The rail may be pressed anywhere, but nothing goes past the check for look-ahead. */
   const to = (next: number) => {
     setLeakOpen(false);
+    // Whoever goes on wants to know about this rule. A search that ends later does not change it.
+    toBest.current = false;
     onBench((old) => (next === 1 || (next > 1 && isChecked(old)) ? checkNow(old, next) : { ...old, step: next }));
   };
   if (step > 0 && !isChecked(bench))
