@@ -1,27 +1,45 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const port = Number(process.env["LAB_PORT"] ?? 4283);
-const parityPort = port + 1;
-const serve = (own: number, more = ""): string =>
-  `pnpm exec vite preview ${more} --host 127.0.0.1 --strictPort --port ${String(own)}`;
+const [standinPort, parityPort] = [port + 1, port + 2];
+const address = (own: number) => `http://127.0.0.1:${String(own)}/`;
 
+/** Each folder is its own root, because only one preview may run for each. */
+const serve = (folder: string, own: number, build = "") => ({
+  command: `${build}pnpm exec vite preview ${folder} --outDir . --host 127.0.0.1 --strictPort --port ${String(own)}`,
+  port: own,
+  reuseExistingServer: false,
+});
+
+/**
+ * Three sites are tested. The published one runs the whole engine. The same page with test data in
+ * place of the engine can be brought into every state. The third one compares the two engines.
+ */
 export default defineConfig({
   testDir: "e2e",
   forbidOnly: Boolean(process.env["CI"]),
   reporter: "line",
-  use: { baseURL: `http://127.0.0.1:${String(port)}/`, trace: "retain-on-failure" },
-  projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
-  ],
-  // The page that compares the two engines is no part of the site and has a server of its own.
-  metadata: { parity: `http://127.0.0.1:${String(parityPort)}/` },
+  workers: 2,
+  use: { trace: "retain-on-failure" },
+  metadata: { parity: address(parityPort) },
+  projects: (["chromium", "firefox"] as const).flatMap((name) => {
+    const use = devices[name === "chromium" ? "Desktop Chrome" : "Desktop Firefox"];
+    return [
+      {
+        name,
+        testMatch: ["page.spec.ts", "lab.spec.ts", "engine.spec.ts"],
+        use: { ...use, baseURL: address(port) },
+      },
+      {
+        name: `${name}, test data`,
+        testMatch: ["places.spec.ts", "states.spec.ts"],
+        use: { ...use, baseURL: address(standinPort) },
+      },
+    ];
+  }),
   webServer: [
-    { command: serve(port), port, reuseExistingServer: false },
-    {
-      command: `pnpm exec vite build --config parity/vite.config.ts && ${serve(parityPort, "--config parity/vite.config.ts")}`,
-      port: parityPort,
-      reuseExistingServer: false,
-    },
+    serve("dist", port),
+    serve("dist-standin", standinPort, "pnpm exec vite build --mode standin && "),
+    serve("dist-parity", parityPort, "pnpm exec vite build --config parity/vite.config.ts && "),
   ],
 });

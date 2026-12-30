@@ -1,12 +1,7 @@
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
-import { App } from "./App.tsx";
-import "./style.css";
+import { connect } from "./engine/client.ts";
+import { start } from "./start.tsx";
 
-const root = document.getElementById("root");
-if (root === null) throw new Error("The page has no #root element");
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+/** Set while the site is built. Without the file a request for it would only be an error. */
+declare const FORECAST_IS_PUBLISHED: boolean;
+
+start(connect, FORECAST_IS_PUBLISHED);

@@ -1,0 +1,140 @@
+@layer components {
+  .state {
+    .stage {
+      align-items: start;
+      min-height: 440px;
+    }
+
+    .say .acts {
+      margin-top: 8px;
+    }
+
+    .fam {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .blank {
+      height: 210px;
+    }
+
+    .low {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px 64px;
+      padding-block: 26px;
+    }
+
+    .says {
+      th,
+      td {
+        text-align: left;
+      }
+
+      td:nth-child(2) {
+        white-space: nowrap;
+      }
+    }
+
+    .sides {
+      table-layout: fixed;
+      font-weight: 600;
+
+      th,
+      td {
+        padding: 6px 0;
+        border: 0;
+        text-align: center;
+        vertical-align: middle;
+      }
+
+      thead th {
+        font-size: 13px;
+      }
+
+      th:first-child {
+        width: 210px;
+        font-size: 17px;
+        font-weight: 600;
+        text-align: left;
+      }
+
+      svg {
+        width: 100%;
+        max-width: 30px;
+        height: 30px;
+        margin: auto;
+      }
+
+      .hit {
+        background: var(--color-dawn);
+      }
+    }
+
+    @media (max-width: 1099px) {
+      .sides th:first-child {
+        width: 110px;
+      }
+    }
+
+    @media (max-width: 899px) {
+      .stage {
+        align-items: stretch;
+        gap: 16px;
+        min-height: 0;
+        padding-bottom: 24px;
+      }
+
+      .stage > .curve {
+        height: 240px;
+      }
+
+      .low {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .card {
+        padding: 18px 16px;
+      }
+
+      .say .main {
+        flex: 1 1 100%;
+      }
+
+      .says thead {
+        position: absolute;
+        clip-path: inset(50%);
+      }
+
+      .says tr {
+        display: block;
+        padding: 8px 0;
+        border-top: 1px solid var(--color-ink);
+      }
+
+      .says th,
+      .says td,
+      .says th:first-child {
+        display: block;
+        padding: 1px 0;
+        border: 0;
+      }
+
+      /* The name of the row stands above its cells. */
+      .sides tr {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+      }
+
+      .sides th:first-child {
+        grid-column: 1 / -1;
+        width: auto;
+      }
+
+      .sides .wide {
+        display: none;
+      }
+    }
+  }
+}

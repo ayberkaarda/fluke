@@ -2,11 +2,11 @@ import type { ForecastResult } from "./api.ts";
 import { Forecast } from "./report.ts";
 
 /** What a type cannot say. The Python classes check the same. */
-function isSound({ periods, coverage, abstention, always_up }: Forecast): boolean {
+function isSound({ periods, coverage, abstention, always_up, opinions }: Forecast): boolean {
   return (
     periods.every(({ ranges, rise }) => [...ranges, rise].every(({ low, high }) => low <= high)) &&
     coverage.every((one) => one.kept <= one.periods) &&
-    [...abstention, always_up].every(({ answered, right }) => right <= answered)
+    [...abstention, always_up, opinions].every(({ answered, right }) => right <= answered)
   );
 }
 

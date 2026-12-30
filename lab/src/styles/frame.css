@@ -1,0 +1,377 @@
+@layer components {
+  .wrap {
+    padding-inline: max(var(--edge), calc((100% - 1440px) / 2 + 56px));
+  }
+
+  .sun {
+    background: var(--color-sun);
+  }
+
+  .paper {
+    background: #fff;
+  }
+
+  .skip {
+    position: absolute;
+    z-index: 9;
+    top: 8px;
+    left: 8px;
+  }
+
+  .skip:not(:focus) {
+    clip-path: inset(50%);
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 8px 28px;
+    min-height: 72px;
+  }
+
+  .logo {
+    margin-right: auto;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 44px;
+    text-decoration: none;
+  }
+
+  .nav {
+    display: flex;
+    gap: 28px;
+  }
+
+  .nav a {
+    font-weight: 500;
+    line-height: 44px;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .nav a[aria-current] {
+    font-weight: 700;
+    text-decoration: underline;
+    text-decoration-thickness: 3px;
+    text-underline-offset: 8px;
+  }
+
+  .btn.lang {
+    padding: 6px 16px;
+    background: transparent;
+  }
+
+  .menu {
+    display: none;
+  }
+
+  @media (max-width: 1099px) {
+    .head {
+      position: relative;
+      gap: 8px;
+      min-height: 60px;
+    }
+
+    .nav {
+      display: none;
+    }
+
+    .menu {
+      display: block;
+    }
+
+    .menu summary {
+      padding: 0 16px;
+      border: 2px solid var(--color-ink);
+      border-radius: 999px;
+      background: var(--color-ink);
+      color: #fff;
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 40px;
+      list-style: none;
+      cursor: pointer;
+    }
+
+    .menu summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .menu nav {
+      position: absolute;
+      z-index: 5;
+      top: 60px;
+      right: 0;
+      left: 0;
+      padding: 8px 20px;
+      border: 2px solid var(--color-ink);
+      border-radius: 16px;
+      background: #fff;
+    }
+
+    .menu nav a {
+      display: block;
+      font-weight: 600;
+      line-height: 48px;
+      text-decoration: none;
+    }
+
+    .menu nav a + a {
+      border-top: 1px solid var(--color-ink);
+    }
+
+    .menu nav a[aria-current] {
+      font-weight: 800;
+      text-decoration: underline;
+      text-decoration-thickness: 3px;
+      text-underline-offset: 6px;
+    }
+  }
+
+  .strip {
+    position: sticky;
+    z-index: 4;
+    bottom: 0;
+    display: flex;
+    justify-content: space-between;
+    gap: 2px 24px;
+    padding-block: 5px;
+    border-top: 2px solid var(--color-ink);
+    background: #fff;
+    font-size: var(--note);
+    font-weight: 600;
+  }
+
+  .strip a {
+    font-weight: 500;
+  }
+
+  .foot {
+    display: none;
+    padding-block: 8px 20px;
+    font-size: 15px;
+  }
+
+  @media (max-width: 700px) {
+    .strip a {
+      display: none;
+    }
+
+    .foot {
+      display: block;
+    }
+
+    .foot a {
+      line-height: 44px;
+    }
+  }
+
+  @media (max-height: 480px) {
+    .strip {
+      position: static;
+    }
+  }
+
+  /* The steps, on the dark line between what a rule shows and what luck can do. */
+  .rail {
+    background: var(--color-ink);
+    color: #fff;
+  }
+
+  .rail ol {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .rail button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 3px;
+    width: 100%;
+    height: 100%;
+    min-height: 68px;
+    padding: 8px 12px 8px 0;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.15;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+
+  .rail button[disabled] {
+    cursor: default;
+  }
+
+  .rail li + li button {
+    padding-left: 16px;
+  }
+
+  .rail button b {
+    font-size: 17px;
+  }
+
+  .rail .swap {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (hover: hover) {
+    .rail button:hover:not([disabled], [aria-current]) {
+      background: var(--color-lift);
+    }
+  }
+
+  .rail button:focus-visible {
+    outline-color: #fff;
+    outline-offset: -4px;
+    border-radius: 6px;
+  }
+
+  .rail button[aria-current] {
+    padding-left: 16px;
+    background: #fff;
+    color: var(--color-ink);
+  }
+
+  .rail button[aria-current]:focus-visible {
+    outline-color: var(--color-mark);
+  }
+
+  .rail li:first-child button[aria-current] {
+    width: calc(100% + 16px);
+    margin-left: -16px;
+  }
+
+  @media (max-width: 899px) {
+    .rail ol {
+      grid-template-columns: 1fr;
+      padding-block: 6px;
+    }
+
+    .rail button,
+    .rail li + li button {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 48px;
+      padding: 6px 0;
+    }
+
+    .rail li button[aria-current],
+    .rail li + li button[aria-current],
+    .rail li:first-child button[aria-current] {
+      width: calc(100% + 24px);
+      margin: 0 -12px;
+      padding: 6px 12px;
+      border-radius: 8px;
+    }
+
+    .rail button b {
+      font-size: 16px;
+    }
+
+    .rail .swap {
+      text-align: right;
+    }
+  }
+}
+
+/* Parts that several places share. Left column 408 px, one column under 900 px. */
+@layer components {
+  .topbar {
+    background: var(--color-sun);
+  }
+
+  main:focus {
+    outline: none;
+  }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 408px minmax(0, 1fr);
+    gap: 0 64px;
+    padding-block: 18px 28px;
+  }
+
+  .stage > .curve {
+    height: 396px;
+  }
+
+  .say {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .say p {
+    font-size: var(--lead);
+  }
+
+  .say .fine {
+    font-size: var(--small);
+  }
+
+  .lines {
+    white-space: pre-line;
+  }
+
+  .h3 {
+    margin-bottom: 6px;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .fine {
+    font-size: var(--small);
+  }
+
+  .aside {
+    display: block;
+    font-size: var(--note);
+    font-weight: 500;
+  }
+
+  .amount {
+    font-size: 44px !important;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+    padding: 24px 28px;
+    border-radius: 16px;
+    background: #fff;
+  }
+
+  .code {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--color-mist);
+    font: 500 15px/1.4 var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 1099px) {
+    .stage {
+      grid-template-columns: 320px minmax(0, 1fr);
+      gap: 0 32px;
+    }
+  }
+
+  @media (max-width: 899px) {
+    .stage {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding-block: 8px 20px;
+    }
+  }
+}

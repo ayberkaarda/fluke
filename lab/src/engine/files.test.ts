@@ -54,13 +54,14 @@ test("times that do not exist are none", () => {
 
 const FORECAST = {
   version: 1, unit: "week", first: 700, commit: "abc", seed: 1, always_up: { answered: 10, right: 5 },
+  opinions: { answered: 4, right: 3 }, learned: 700,
   periods: [{ result: 0.01, ranges: [{ promised: 0.9, low: -0.1, high: 0.1 }], rise: { low: 0.4, high: 0.6 }, opinion: "none" }],
   coverage: [{ regime: "all", promised: 0.9, kept: 9, periods: 10 }],
   abstention: [{ answered: 5, right: 3 }],
 };
 
 test("a published forecast is checked before it is shown", () => {
-  expect(readForecast(JSON.stringify(FORECAST))).toMatchObject({ kind: "forecast", data: { alwaysUp: { right: 5 } } });
+  expect(readForecast(JSON.stringify(FORECAST))).toMatchObject({ kind: "forecast", data: { alwaysUp: { right: 5 }, learned: 700 } });
   for (const bad of ["", "<html>", "null", JSON.stringify({ ...FORECAST, seed: -1 })])
     expect(readForecast(bad), bad).toEqual({ kind: "unreadable" });
 });
