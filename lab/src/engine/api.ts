@@ -179,6 +179,7 @@ export interface RaceResult {
 }
 
 export interface RacePart {
+  /** 0 if the market has no new data. */
   readonly returns: number;
   /** After costs. Rule r after t returns is at `t * rules + r`, for t from 0 to `returns`. */
   readonly capital: Float32Array;
@@ -198,7 +199,8 @@ export interface LuckRequest {
   readonly costs: Costs;
   /** How many markets without a signal, 1 to `LIMITS.worlds`. */
   readonly worlds: number;
-  /** "search" is the old data. "final" is the new data, only after they were opened. */
+  /** "search" is the old data. "final" is the new data; those of a file only after they were
+   * opened, because the shuffled changes come from them. */
   readonly period: "search" | "final";
 }
 
@@ -270,7 +272,8 @@ export interface AuditRequest {
    * the study has tried counts as well, whether it is in here or not. */
   readonly rules: readonly Rule[];
   readonly costs: Costs;
-  /** Open the new data, if everything before allows a verdict. They are new only once. */
+  /** Open the new data, if everything before allows a verdict. They are new only once.
+   * Nothing is opened if the market has less than `LIMITS.finalReturns` of them. */
   readonly openFinal: boolean;
 }
 
@@ -304,8 +307,8 @@ export interface Judgement {
   /** The judged rule and its place in the request. */
   readonly rule: HonestRule;
   readonly variant: number;
-  /** Under 10 different tries there is no probability of overfitting: `tooFewForOverfitting`. */
   readonly methods: readonly Method[];
+  /** Under 10 different rules in the request there is no probability of overfitting. */
   readonly tooFewForOverfitting: boolean;
   /** Whether some methods speak against luck and others do not. */
   readonly disagreement: boolean;
@@ -438,7 +441,9 @@ export type CsvProblemCode =
   | "not-between-low-and-high"
   | "move-too-large"
   | "other-prices-for-the-same-time"
-  | "not-in-the-order-of-time";
+  | "not-in-the-order-of-time"
+  /** More than 1,000,000 bars per year. */
+  | "bars-too-close";
 
 export interface Finding {
   readonly kind: "missing-bars" | "missing-days" | "duplicate" | "price-jump" | "reversed";
@@ -459,7 +464,7 @@ export type ForecastResult =
   | { readonly kind: "unreadable" };
 
 export interface ForecastData {
-  readonly schema: 1;
+  readonly version: 1;
   /** The bars that one forecast is about, for example "week". */
   readonly unit: "day" | "week" | "month";
   /** Number of the first shown period, counted from the first forecast. */
