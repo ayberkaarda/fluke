@@ -1,0 +1,56 @@
+import type { HonestRule, Rule, World } from "../engine/api.ts";
+import { crossings, peeking } from "./rules.ts";
+
+/*
+ * Which markets the lab shows. Only settings and seeds stand here, never a result: every number on
+ * the page is computed from them.
+ */
+
+export const OLD_RETURNS = 756;
+export const NEW_RETURNS = 504;
+export const MONTH = 21;
+export const TRIES = 84;
+
+const world = (seed: number, signal?: World["signal"]): World => ({
+  weather: "random-walk",
+  seed,
+  searchReturns: OLD_RETURNS,
+  finalReturns: NEW_RETURNS,
+  volatility: 0.011,
+  ...(signal === undefined ? {} : { signal }),
+});
+
+export interface Scene {
+  readonly world: World;
+  readonly tried: readonly Rule[];
+}
+
+/** The first screen: the best of 84 rules that peek, in a market without a signal. */
+export const LUCKY: Scene = { world: world(478), tried: crossings(TRIES).map(peeking) };
+
+/** The second rule: the same search without the mistake, in a market with a signal. */
+export const SKILLED: Scene = {
+  world: world(2018, { kind: "momentum", bars: 60, sharpe: 2 }),
+  tried: crossings(TRIES),
+};
+
+export const BUILDER: World = world(478);
+
+export const RACE_SEED = 2;
+export const RACERS = 1000;
+
+export const raceWorld = (seed: number): World => world(seed);
+export const racers = (seed: number): readonly HonestRule[] => coins(RACERS, seed + 5000);
+
+function coins(count: number, seed: number): readonly HonestRule[] {
+  return Array.from({ length: count }, (_, coin) => ({ family: "coin-flips", hold: MONTH, seed, coin }) as const);
+}
+
+/** Five markets for the guess: how many tries, and whether there is a signal. */
+export const ROUNDS: readonly Scene[] = [
+  { world: world(1014), tried: coins(200, 701014) },
+  { world: world(2022, { kind: "momentum", bars: 40, sharpe: 2.4 }), tried: [{ family: "momentum", bars: 40 }] },
+  { world: world(3118), tried: coins(1000, 703118) },
+  { world: world(4001, { kind: "momentum", bars: 20, sharpe: 0.9 }), tried: crossings(100) },
+  { world: world(5103), tried: coins(20, 705103) },
+];
