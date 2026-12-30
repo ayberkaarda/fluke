@@ -26,7 +26,11 @@ Small choices that are cheap to reverse. Larger ones are in [docs/adr](adr).
 | 2026-12-30 | The probability of overfitting is shown and does not decide | Its own paper says that it is high if all variants are equally good |
 | 2026-12-30 | The corrections are applied in the order look-ahead, costs, trials, new data | The order changes the shares. The reasons are in [verdict](methods/verdict.md#the-steps) |
 | 2026-12-30 | `Evidence` checks itself when it is made | A verdict cannot be asked for without the checks, and the type checker sees it, too |
-| 2026-12-30 | Trials that are in the ledger but not shown count in proportion | Whoever hands in only the best of many must not gain by it |
+| 2026-12-30 | The reality check uses all trials of the ledger at once, and not a share of the level | The share could be raised after seeing the results, by adding copies of the winner. One more rival can only make the joint test stricter |
+| 2026-12-30 | The ledger keeps 65 numbers for each result | All that both tests need of a variant that is not shown |
+| 2026-12-30 | Both tests cut the returns into groups of neighbours | Returns that depend on the ones before made them too sure. Groups with the distribution of Student hold up better in short series than an estimated variance |
+| 2026-12-30 | A study that has opened its final period needs a result in new bars for every later verdict | Otherwise a bad end could be left out |
+| 2026-12-30 | A strategy gets the final bars one by one | It cannot look ahead in them, so nothing has to be detected |
 | 2026-12-30 | Less than 500 returns give no verdict | The error rates were not measured for less |
 | 2026-12-30 | The design of the error-rate study was committed before its main run | Nothing can be tuned to the result, and everybody can check it |
 | 2026-12-30 | The detector gives every run a strategy that has seen nothing | A backtest does the same, and a table that the first call fills would hide its leak |

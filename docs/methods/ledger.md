@@ -39,16 +39,28 @@ A variant is known by a checksum of its signals, together with a checksum of the
 
 **Not counted:** several costs, or several values for the bars per year, with the same signals. Both change the result, so the best one of several looks better than it should. Both are in the entry of each run.
 
+## What it keeps
+
+| Entry | Written | Content besides time, names and settings |
+|---|---|---|
+| Trials | before the results | 32 bytes for each variant; the first time in a market also 8 bytes for each bar that moved, at most 512 KiB |
+| Results | after them | for each new variant with these costs the sums of its returns in 64 groups of neighbouring bars and their standard deviation, 260 bytes |
+| Opening of a final period | before the first look | 8 bytes for each new bar |
+| Outcome of a final period | after it | the p-value |
+
+The [statistics](statistics.md#reality-check) need the results to test all trials together. The numbers for the bars tell whether bars are really new, by their time and return. Whoever knows the times can compute the returns back from them, so a ledger about real prices must not be passed on any more than the prices. A study with 1,000 variants takes about 300 KB.
+
 ## The final period
 
-`open_final_period` measures one chosen variant in bars that were kept back. The ledger notes the time before anything is computed. This is no trial, because nothing is chosen from it. The ledger also knows how often a final period was opened before, and the [verdict](verdict.md) says so.
+`open_final_period` measures one chosen variant in bars that were kept back. The ledger notes the time before the strategy sees any of them. This is no trial, because nothing is chosen from it. The ledger also knows how often a final period was opened, which bars were used before, and what came out of it. The [verdict](verdict.md) uses all of this, also when the final period is left out later.
 
 ## When something goes wrong
 
 | Event | What happens |
 |---|---|
 | Crash before the entry is finished | SQLite takes the unfinished entry back at the next start. There was no result either |
-| Crash after the entry, before the result | the trials stay and count. Another run does not count them twice |
+| Crash after the entry, before the result | the trials stay and count, each as one more chance to be lucky. Another run gives them their result and does not count them twice |
+| Crash while a final period is open | it counts as opened, and the variant has shown nothing |
 | Two programs at once | one waits for the other, up to 30 seconds. After that there is an error, no entry and no result |
 | Crash while the ledger is started | an empty file stays, and the next `Ledger.new` uses it |
 | File missing, damaged, or an entry changed, removed or inserted, also while a program has it open | an error, and no results until it is solved. Put back a copy, or start a new study and say that the older trials were lost |
