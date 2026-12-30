@@ -42,7 +42,7 @@ export interface Behaviour {
   readonly broken?: keyof Engine;
   readonly verdict?: "disagree" | "luck" | "beyond" | "too-few-bars" | "opened-before";
   /** "weak" is a model that keeps none of its promises. */
-  readonly forecast?: "missing" | "unreadable" | "weak";
+  readonly forecast?: "missing" | "unreadable" | "weak" | "uneven";
 }
 
 interface Market {
@@ -348,7 +348,8 @@ function runRace(request: RaceRequest, market: Market): RaceResult {
   };
 }
 
-function forecast(weak: boolean): ForecastData {
+function forecast(kind: "good" | "weak" | "uneven"): ForecastData {
+  const [weak, uneven] = [kind === "weak", kind === "uneven"];
   const next = random(12);
   const shock = normal(next);
   const periods = Array.from({ length: 60 }, (_, i) => {
@@ -379,9 +380,9 @@ function forecast(weak: boolean): ForecastData {
       cover("all", 0.8, 803, 1000),
       cover("all", 0.9, weak ? 851 : 896, 1000),
       cover("all", 0.95, 944, 1000),
-      cover("calm", 0.9, 285, 333),
+      cover("calm", 0.9, uneven ? 285 : 296, 333),
       cover("usual", 0.9, 303, 333),
-      cover("stormy", 0.9, 308, 334),
+      cover("stormy", 0.9, uneven ? 308 : 297, 334),
     ],
     abstention: [
       { answered: 100, right: 58 },
@@ -539,7 +540,7 @@ export function standin(how: Behaviour = {}): Engine {
     async forecast() {
       await guard("forecast");
       if (how.forecast === "missing" || how.forecast === "unreadable") return { kind: how.forecast };
-      return { kind: "forecast", data: forecast(how.forecast === "weak") };
+      return { kind: "forecast", data: forecast(how.forecast ?? "good") };
     },
     forget(id) {
       markets.delete(id);

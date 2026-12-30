@@ -320,6 +320,7 @@ export const en = {
   "cast.legendOpinion": "Line: no opinion. Triangle: an opinion, full if right, open if wrong.",
   "cast.shown": "Weeks {a} to {b}",
   "cast.far.in": "How far: yes.",
+  "cast.far.almost": "How far: almost.",
   "cast.far.under": "How far: less sure than it says.",
   "cast.far.over": "How far: too careful.",
   "cast.far.unknown": "How far: not measured.",
@@ -354,6 +355,12 @@ export const en = {
   "cast.does": "Does 90 in 100 mean 90 in 100?",
   "cast.goal": "Yellow is the goal, 88 to 92.",
   "cast.all.in": "Over all weeks, yes.",
+  "cast.almost.under":
+    "Over all weeks, almost: the ranges held a little less often than promised, most clearly {k} times instead of {n}.",
+  "cast.almost.over":
+    "Over all weeks, almost: the ranges held a little more often than promised, most clearly {k} times instead of {n}.",
+  "cast.almost.both":
+    "Over all weeks, almost: some ranges held less often than promised and others more often, most clearly {k} times instead of {n}.",
   "cast.all.under": "Over all weeks, no: the model promised too much.",
   "cast.all.over":
     "Over all weeks, no: the model kept more than it promised, so its ranges are too wide.",

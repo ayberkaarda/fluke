@@ -104,10 +104,28 @@ test("the game knows the answers of all five markets", async ({ page }) => {
   await expect(page.locator(".answer .big")).toHaveText("2 of 5");
 });
 
-test("the forecast is shown if it was published, and otherwise the page says so", async ({ page }) => {
-  await page.goto("./#forecast");
-  await expect(heading(page)).toHaveText(/^(How far: |There is no forecast yet\.)/, LONG);
-});
+for (const [locale, headline, ...sentences] of [
+  [
+    "en-US",
+    "How far: almost. Which way: no clear advantage over a coin.",
+    "Over all weeks, almost: the ranges held a little less often than promised, most clearly 927 times instead of 950.",
+    "By kind of week, these miss the goal: calm weeks 87.6%, usual weeks 87.5%.",
+  ],
+  [
+    "tr-TR",
+    "Ne kadar: neredeyse. Ne yöne: yazı turaya karşı belirgin bir üstünlük yok.",
+    "Bütün haftalar toplamında neredeyse: Aralıklar söz verilenden biraz daha seyrek tuttu. En belirgini: 950 yerine 927 kez.",
+    "Hafta türüne göre hedefin dışında kalanlar: sakin haftalar %87,6, olağan haftalar %87,5.",
+  ],
+] as const)
+  test.describe(locale, () => {
+    test.use({ locale });
+    test("the published forecast is not praised for more than it kept", async ({ page }) => {
+      await page.goto("./#forecast");
+      await expect(heading(page)).toHaveText(headline, LONG);
+      for (const sentence of sentences) await expect(page.locator(".low")).toContainText(sentence);
+    });
+  });
 
 test("own prices lead from a file to a verdict", async ({ page }) => {
   const errors = watch(page);
