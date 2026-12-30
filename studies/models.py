@@ -42,7 +42,7 @@ from fluke.models import (
 )
 from fluke.models.direction import SURE
 from fluke.models.features import REGIMES
-from fluke.models.weeks import WeeksReport, forecast_weeks
+from fluke.models.weeks import WeeksReport, forecast_weeks, page_data
 from studies.error_rates import interval
 from studies.ideal import expected_squares, storms
 from studies.runner import run_all, wait_if_paused
@@ -297,10 +297,11 @@ def study(*, development: bool, workers: int, runs: int | None) -> dict[str, obj
         "base": base,
         "origin": origin.model_dump(),
         "cells": table,
-        # Without the single weeks. The function gives them again.
+        # Without the single weeks. The last ones are in the data of the page.
         "page": {
             name: value for name, value in dataclasses.asdict(told).items() if name != "weeks"
         },
+        "page data": page_data(told, origin.commit or "none"),
     }
 
 

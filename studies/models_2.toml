@@ -44,7 +44,8 @@
 # and heavy-tails nothing can be better than the mean. The average of past moves is a strong rival
 # where momentum was planted.
 #
-# The market of the page has the seed of the first market of this study, whatever it shows.
+# The market of the page has the seed of the first market of this study, whatever it shows. The page
+# shows its last 60 weeks one by one, and counts all 1,000.
 #
 # Seeds: every market gets its own from (base, number of the cell, run). While the program was written,
 # the development base was used, the base 7 for tests, and the seeds 0 to 99 and 901 to 929 directly.
