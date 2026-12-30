@@ -1,5 +1,6 @@
 """Prices of one instrument, and what is known about them."""
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -78,6 +79,13 @@ class Bars:
         """Bars of a source that gives nothing but one price for each time."""
         unknown = np.full(len(close), np.nan)
         return cls(time, unknown, unknown, unknown, close, unknown)
+
+    def fingerprint(self) -> str:
+        """A checksum of all values. Other bars have another one."""
+        digest = hashlib.sha256(self.time.tobytes())
+        for name in COLUMNS:
+            digest.update(getattr(self, name).tobytes())
+        return digest.hexdigest()
 
     def returns(self) -> Floats:
         """The relative change from each close to the next, one value less than there are bars."""

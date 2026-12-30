@@ -1,0 +1,237 @@
+import importlib
+import inspect
+import pkgutil
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+from contextlib import closing
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import fluke
+from fluke.compiled import Floats
+from fluke.data.bars import Market
+from fluke.engine import CostModel, Metrics, StrategyError, backtest
+from fluke.engine.run import UnauditedSignals
+from fluke.honesty import ledger as ledgers
+from fluke.honesty.ledger import Ledger, LedgerError
+from fluke.strategies import CoinFlips, Momentum
+from tests.worlds import COSTS, FREE, from_closes
+
+PRICES = from_closes(*(100 + t * 7 % 11 for t in range(50)))
+
+
+@pytest.fixture
+def file(tmp_path: Path) -> Path:
+    return tmp_path / "study.ledger"
+
+
+def change(file: Path, command: str) -> None:
+    with closing(sqlite3.connect(file, autocommit=True)) as connection:
+        connection.execute(command)
+
+
+def test_a_variant_is_on_the_disk_before_its_result(
+    file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = Ledger.new(file)
+    measure = fluke.engine.run._measured
+    counted = []
+
+    def measured(signals: Floats, returns: Floats, rates: Floats, per_year: float) -> Metrics:
+        # Another reader sees the entry, so it is not only in the memory of this one.
+        counted.append((len(signals), Ledger(file).trials()))
+        return measure(signals, returns, rates, per_year)
+
+    monkeypatch.setattr("fluke.engine.run._measured", measured)
+    monkeypatch.setattr("fluke.engine.run.BLOCK_BYTES", 8 * 50 * 4)
+    backtest(PRICES, CoinFlips(10, 1, 0), COSTS, ledger)
+    # Buy-and-hold first, which is no trial, and then blocks of variants.
+    assert counted == [(1, 0), (4, 4), (4, 8), (2, 10)]
+
+
+def test_a_crash_before_the_result_keeps_the_trial(file: Path) -> None:
+    Ledger.new(file)
+    program = """
+import os, sys
+from pathlib import Path
+import fluke.engine.run as run
+from fluke.honesty.ledger import Ledger
+from fluke.strategies import CoinFlips
+from tests.worlds import COSTS, from_closes
+measure = run._measured
+run._measured = lambda signals, *rest: (
+    os._exit(9) if len(signals) == 3 else measure(signals, *rest)
+)
+run.backtest(from_closes(1, 2, 3, 2), CoinFlips(3, 1, 0), COSTS, Ledger(Path(sys.argv[1])))
+"""
+    crashed = subprocess.run([sys.executable, "-c", program, str(file)], check=False)  # noqa: S603
+    assert crashed.returncode == 9
+    assert Ledger(file).trials() >= 1
+
+
+def test_no_public_way_to_a_result_goes_around_the_ledger(file: Path) -> None:
+    class Forgetful(Ledger):
+        """A ledger that could leave out what it likes."""
+
+    for wrong in (None, "ledger", Forgetful.new(file)):
+        with pytest.raises(TypeError, match="without a ledger"):
+            backtest(PRICES, Momentum((1,)), COSTS, wrong)  # type: ignore[arg-type]
+    # Everything public in the package that gives results must ask for a ledger.
+    givers = set()
+    for module in pkgutil.walk_packages(fluke.__path__, "fluke."):
+        for name, value in vars(importlib.import_module(module.name)).items():
+            if name.startswith("_") or not inspect.isfunction(value):
+                continue
+            signature = inspect.signature(value)
+            if re.search(r"\b(Metrics|Results)\b", str(signature.return_annotation)):
+                givers.add(value.__name__)
+                assert signature.parameters["ledger"].default is inspect.Parameter.empty
+    assert givers == {"backtest"}
+
+
+def test_without_a_working_ledger_there_is_no_result(file: Path) -> None:
+    ledger = Ledger.new(file)
+    file.unlink()
+    with pytest.raises(LedgerError, match="There is no ledger"):
+        backtest(PRICES, Momentum((1,)), COSTS, ledger)
+    assert not file.exists()
+
+
+def test_what_counts_as_the_same_variant(file: Path) -> None:
+    ledger = Ledger.new(file)
+    first = backtest(PRICES, Momentum((1, 2, 3)), COSTS, ledger)
+    assert (first.trials, first.trials_in_market, first.entry.number) == (3, 3, 1)
+    # Again, with other costs, under another name, and with another last signal: nothing new.
+    rows = Momentum((1,)).signals(PRICES.bars, 0, 1).copy()
+    rows[0, -1] *= -1
+    rows[rows == 0] = -0.0
+    for strategy, costs in ((Momentum((1, 2, 3)), FREE), (UnauditedSignals(rows, "x"), COSTS)):
+        assert backtest(PRICES, strategy, costs, ledger).trials == 3
+    assert backtest(PRICES, Momentum((3, 4)), COSTS, ledger).trials == 4
+    # Another market, also one bar more of the same, counts anew.
+    longer = Market("made-up", PRICES.bars[:49], 252, PRICES.origin)
+    other = backtest(longer, Momentum((1,)), COSTS, ledger)
+    assert (other.trials, other.trials_in_market, other.entry.number) == (5, 1, 5)
+    assert ledger.trials() == Ledger(file).trials() == 5
+    assert ledger.trials(PRICES.bars.fingerprint()) == 4
+
+
+def test_what_is_no_signal_is_no_trial(file: Path) -> None:
+    ledger = Ledger.new(file)
+    with pytest.raises(StrategyError):
+        backtest(PRICES, UnauditedSignals(np.full(50, 2.0)), COSTS, ledger)
+    assert ledger.trials() == 0
+
+
+def test_two_programs_write_at_the_same_time(file: Path) -> None:
+    Ledger.new(file)
+    program = """
+import sys
+from pathlib import Path
+from fluke.honesty.ledger import Ledger
+ledger = Ledger(Path(sys.argv[1]))
+for i in range(40):
+    ledger.record(market="m", market_key="k", strategy="s", first=0, costs="",
+                  trials=[bytes([int(sys.argv[2]), i]) + bytes(30)])
+    ledger.trials()
+"""
+    running = [
+        subprocess.Popen([sys.executable, "-c", program, str(file), str(number)])  # noqa: S603
+        for number in range(3)
+    ]
+    assert [process.wait(120) for process in running] == [0, 0, 0]
+    assert Ledger(file).trials() == 120
+
+
+def test_threads_can_share_one_ledger(file: Path) -> None:
+    ledger = Ledger.new(file)
+    threads = [
+        threading.Thread(target=backtest, args=(PRICES, Momentum((i + 1,)), COSTS, ledger))
+        for i in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert ledger.trials() == Ledger(file).trials() == 8
+
+
+def test_waits_only_so_long_for_another_program(
+    file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = Ledger.new(file)
+    monkeypatch.setattr(ledgers, "WAIT_SECONDS", 0.05)
+    with closing(sqlite3.connect(file, autocommit=True)) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(LedgerError, match="Nothing was written"):
+            backtest(PRICES, Momentum((1,)), COSTS, ledger)
+    assert ledger.trials() == 0
+
+
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        ("DELETE FROM entries WHERE number = 3", "the last entries are missing"),
+        ("DELETE FROM entries WHERE number = 2", "entry 2 is missing"),
+        ("DELETE FROM entries", "the last entries are missing"),
+        ("UPDATE entries SET facts = replace(facts, 'momentum', 'other')", "entry 1 was changed"),
+        ("UPDATE entries SET trials = zeroblob(32) WHERE number = 2", "entry 2 was changed"),
+        ("UPDATE entries SET trials = zeroblob(0) WHERE number = 3", "entry 3 was changed"),
+        ("PRAGMA user_version = 9", "not a ledger of this version"),
+        ("DROP TABLE entries", "cannot be used"),
+    ],
+)
+def test_notices_a_changed_ledger(file: Path, command: str, message: str) -> None:
+    ledger = Ledger.new(file)
+    for back in (1, 2, 3):
+        backtest(PRICES, Momentum((back,)), COSTS, ledger)
+    change(file, command)
+    with pytest.raises(LedgerError, match=message):
+        Ledger(file)
+
+
+def test_notices_an_older_copy_while_it_is_open(file: Path) -> None:
+    ledger = Ledger.new(file)
+    backtest(PRICES, Momentum((1,)), COSTS, ledger)
+    old = file.read_bytes()
+    backtest(PRICES, Momentum((2,)), COSTS, ledger)
+    file.write_bytes(old)
+    with pytest.raises(LedgerError, match="there before are gone"):
+        backtest(PRICES, Momentum((3,)), COSTS, ledger)
+    # A new program cannot know that there was more. The document says so.
+    assert Ledger(file).trials() == 1
+
+
+def test_notices_a_broken_file(file: Path) -> None:
+    ledger = Ledger.new(file)
+    backtest(PRICES, CoinFlips(500, 1, 0), COSTS, ledger)
+    content = file.read_bytes()
+    for broken in (content[: len(content) // 2], b"x" * 5000, content[:100] + bytes(5000), b""):
+        file.write_bytes(broken)
+        with pytest.raises(LedgerError):
+            Ledger(file)
+
+
+def test_never_replaces_or_silently_makes_a_file(file: Path) -> None:
+    with pytest.raises(LedgerError, match="There is no ledger"):
+        Ledger(file)
+    assert not file.exists()
+    file.write_text("mine")
+    with pytest.raises(LedgerError, match="exists already"):
+        Ledger.new(file)
+    assert file.read_text() == "mine"
+
+
+def test_costs_of_a_result_are_in_its_entry(file: Path) -> None:
+    result = backtest(
+        PRICES, Momentum((1,)), CostModel(fee=0.5, spread=0, slippage=0), Ledger.new(file)
+    )
+    with closing(sqlite3.connect(file)) as connection:
+        facts, digest = connection.execute("SELECT facts, digest FROM entries").fetchone()
+    assert "0.5" in facts
+    assert digest.hex() == result.entry.digest
