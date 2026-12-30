@@ -1,0 +1,241 @@
+import math
+from dataclasses import fields
+
+import numpy as np
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import fluke.engine
+from fluke.compiled import Floats
+from fluke.data.bars import Bars, Market
+from fluke.data.synthetic import Weather, World, market
+from fluke.engine import CostModel, FixedSignals, Metrics, StrategyError, backtest
+from tests.plain_engine import plain_backtest
+from tests.worlds import COSTS, FREE, Momentum, from_closes
+
+steps = st.floats(-0.6, 1.5)
+positions = st.one_of(st.sampled_from([-1.0, 0.0, 1.0]), st.floats(-1, 1))
+costs = st.builds(
+    CostModel, fee=st.floats(0, 0.1), spread=st.floats(0, 0.1), slippage=st.floats(0, 2)
+)
+
+
+@st.composite
+def cases(draw: st.DrawFn, least: int = 2) -> tuple[Market, Floats]:
+    n = draw(st.integers(least, 60))
+    moves = draw(st.lists(steps, min_size=n - 1, max_size=n - 1))
+    signal = draw(st.lists(positions, min_size=n, max_size=n))
+    close = 100 * np.cumprod([1.0, *(1 + move for move in moves)])
+    return from_closes(*close), np.array(signal)
+
+
+def same(left: Metrics, right: Metrics) -> None:
+    for field in fields(Metrics):
+        np.testing.assert_array_equal(getattr(left, field.name), getattr(right, field.name))
+
+
+def test_a_signal_earns_the_next_return_and_not_its_own() -> None:
+    prices = from_closes(100, 110, 99, 99)
+    # Long at the first close earns +10 %, short at the second one +10 %.
+    result = backtest(prices, FixedSignals(np.array([1.0, -1.0, 0.0, 0.0])), FREE)
+    assert result.metrics.total_return[0] == pytest.approx(1.1 * 1.1 - 1)
+    # The same signals one bar later: nothing, then short during a bar without a move.
+    late = backtest(prices, FixedSignals(np.array([0.0, 1.0, -1.0, 0.0])), FREE)
+    assert late.metrics.total_return[0] == pytest.approx(-0.1)
+
+
+def test_knowing_the_bar_that_just_ended_earns_nothing() -> None:
+    prices = market(World(weather=Weather.RANDOM_WALK, bars=50_000, seed=3))
+    returns = prices.bars.returns()
+    own = np.concatenate([[0.0], np.sign(returns)])
+    future = np.concatenate([np.sign(returns), [0.0]])
+    result = backtest(prices, FixedSignals(np.vstack([own, future])), FREE)
+    # The standard error of an annual Sharpe ratio over 198 years is 0.07.
+    assert abs(result.metrics.sharpe[0]) < 0.3
+    assert result.metrics.sharpe[1] > 15
+
+
+def test_the_last_signal_does_not_count() -> None:
+    prices = from_closes(100, 110, 120)
+    metrics = [
+        backtest(prices, FixedSignals(np.array([1.0, 1.0, last])), COSTS).metrics
+        for last in (-1.0, 0.0, 1.0)
+    ]
+    same(metrics[0], metrics[1])
+    same(metrics[0], metrics[2])
+
+
+@settings(max_examples=300, deadline=None)
+@given(cases(), costs, st.sampled_from([12.0, 252.0, 8766.0]))
+def test_agrees_with_the_plain_engine(
+    case: tuple[Market, Floats], costs: CostModel, bars_per_year: float
+) -> None:
+    prices, signal = case
+    prices = from_closes(*prices.bars.close, bars_per_year=bars_per_year)
+    fast = backtest(prices, FixedSignals(signal), costs).metrics
+    close = prices.bars.close.tolist()
+    plain = plain_backtest(
+        close, signal.tolist(), costs.fee, costs.spread, costs.slippage, bars_per_year
+    )
+    for field in fields(Metrics):
+        value, expected = getattr(fast, field.name)[0], getattr(plain, field.name)
+        assert value == pytest.approx(expected, rel=1e-8, abs=1e-9, nan_ok=True), field.name
+
+
+@pytest.mark.parametrize("weather", list(Weather))
+def test_agrees_with_the_plain_engine_in_long_markets(weather: Weather) -> None:
+    prices = market(World(weather=weather, bars=1500, seed=1))
+    signals = np.random.default_rng(1).uniform(-1, 1, (3, 1500))
+    fast = backtest(prices, FixedSignals(signals), COSTS).metrics
+    for v, signal in enumerate(signals):
+        plain = plain_backtest(
+            prices.bars.close.tolist(),
+            signal.tolist(),
+            COSTS.fee,
+            COSTS.spread,
+            COSTS.slippage,
+            252.0,
+        )
+        for field in fields(Metrics):
+            value, expected = getattr(fast, field.name)[v], getattr(plain, field.name)
+            assert value == pytest.approx(expected, rel=1e-9, abs=1e-12), field.name
+
+
+@settings(max_examples=150, deadline=None)
+@given(cases(least=4), st.data())
+def test_the_future_changes_no_past_result(
+    case: tuple[Market, Floats], data: st.DataObject
+) -> None:
+    prices, _ = case
+    n = len(prices.bars)
+    known = data.draw(st.integers(3, n))
+    noise = data.draw(st.lists(steps, min_size=n - known, max_size=n - known))
+    close = prices.bars.close.copy()
+    close[known:] = close[known - 1] * np.cumprod([1 + move for move in noise])
+    other = from_closes(*close)
+    rule = Momentum((1, 2))
+    before = rule.signals(prices.bars, 0, 2)[:, :known]
+    np.testing.assert_array_equal(rule.signals(other.bars, 0, 2)[:, :known], before)
+    # What was known at the cut decides about everything up to it, the costs included.
+    np.testing.assert_array_equal(
+        COSTS.rates(prices.bars.close)[:known], COSTS.rates(other.bars.close)[:known]
+    )
+    np.testing.assert_array_equal(
+        COSTS.rates(prices.bars[:known].close), COSTS.rates(prices.bars.close)[:known]
+    )
+
+
+@settings(max_examples=200, deadline=None)
+@given(cases(), costs, costs)
+def test_costs_never_increase_a_result(
+    case: tuple[Market, Floats], some: CostModel, extra: CostModel
+) -> None:
+    prices, signal = case
+    more = CostModel(
+        fee=some.fee + extra.fee,
+        spread=some.spread + extra.spread,
+        slippage=some.slippage + extra.slippage,
+    )
+    free, cheap, dear = (
+        backtest(prices, FixedSignals(signal), costs).metrics for costs in (FREE, some, more)
+    )
+    assert dear.log_growth[0] <= cheap.log_growth[0] + 1e-12
+    assert cheap.log_growth[0] <= free.log_growth[0] + 1e-12
+    assert free.costs[0] == 0
+
+
+@settings(max_examples=100, deadline=None)
+@given(cases(), costs)
+def test_no_position_gives_no_result(case: tuple[Market, Floats], costs: CostModel) -> None:
+    prices, signal = case
+    metrics = backtest(prices, FixedSignals(np.zeros_like(signal)), costs).metrics
+    for name in ("log_growth", "max_drawdown", "annual_turnover", "exposure", "costs"):
+        assert getattr(metrics, name)[0] == 0, name
+    assert not metrics.ruined[0]
+    assert math.isnan(metrics.sharpe[0])
+
+
+def test_one_and_twelve_threads_give_the_same_bits(monkeypatch: pytest.MonkeyPatch) -> None:
+    prices = market(World(weather=Weather.CLUSTERS, bars=2000, seed=5))
+    signals = FixedSignals(np.random.default_rng(5).uniform(-1, 1, (300, 2000)))
+    one = backtest(prices, signals, COSTS, threads=1)
+    same(one.metrics, backtest(prices, signals, COSTS, threads=12).metrics)
+    # Nor does it matter how many variants are in the memory at once.
+    monkeypatch.setattr("fluke.engine.run.BLOCK_BYTES", 8 * 2000 * 7)
+    same(one.metrics, backtest(prices, signals, COSTS, threads=12).metrics)
+
+
+def test_buy_and_hold_pays_costs_once() -> None:
+    prices = from_closes(100, 150, 75, 120)
+    result = backtest(prices, FixedSignals(np.zeros(4)), CostModel(fee=0.01, spread=0, slippage=0))
+    hold = result.buy_and_hold
+    assert hold.total_return[0] == pytest.approx((1.5 - 0.01) * 0.5 * 1.6 - 1)
+    assert hold.max_drawdown[0] == pytest.approx(0.5)
+    assert hold.costs[0] == pytest.approx(0.01)
+    assert hold.exposure[0] == 1
+
+
+def test_all_is_lost_only_once() -> None:
+    # Short while the price triples: the loss is larger than the capital.
+    prices = from_closes(100, 300, 100, 50)
+    metrics = backtest(prices, FixedSignals(-np.ones(4)), FREE).metrics
+    assert metrics.ruined[0]
+    assert metrics.total_return[0] == -1
+    assert metrics.max_drawdown[0] == 1
+    assert metrics.exposure[0] == pytest.approx(1 / 3)
+
+
+def test_a_result_that_does_not_vary_has_no_sharpe_ratio() -> None:
+    prices = from_closes(*(100 * 1.01**t for t in range(50)))
+    assert math.isnan(backtest(prices, FixedSignals(np.ones(50)), FREE).metrics.sharpe[0])
+
+
+@pytest.mark.parametrize("wrong", [1.01, -2.0, math.nan, math.inf])
+@pytest.mark.parametrize("bar", [0, 2, 3])
+def test_names_a_wrong_signal(wrong: float, bar: int) -> None:
+    signals = np.zeros((3, 4))
+    signals[1, bar] = wrong
+    with pytest.raises(StrategyError, match=f"Variant 1 has the signal .* at bar {bar}"):
+        backtest(from_closes(1, 2, 3, 4), FixedSignals(signals), COSTS)
+
+
+@pytest.mark.parametrize(
+    "signals", [np.zeros((1, 3)), np.zeros((0, 4)), np.array(["a"] * 4), np.zeros(4, dtype=complex)]
+)
+def test_refuses_what_is_no_table_of_signals(signals: Floats) -> None:
+    with pytest.raises(StrategyError):
+        backtest(from_closes(1, 2, 3, 4), FixedSignals(signals), COSTS)
+
+
+def test_a_strategy_sees_bars_only_and_cannot_change_them() -> None:
+    class Curious:
+        name = "curious"
+        variants = 1
+
+        def signals(self, bars: Bars, first: int, last: int) -> Floats:
+            assert type(bars) is Bars
+            with pytest.raises(ValueError, match="WRITEABLE"):
+                bars.close.setflags(write=True)
+            return np.zeros((last - first, len(bars)))
+
+    backtest(from_closes(1, 2, 3), Curious(), COSTS)
+
+
+def test_the_engine_offers_nothing_that_takes_positions() -> None:
+    assert set(fluke.engine.__all__) == {
+        "CostModel",
+        "FixedSignals",
+        "Metrics",
+        "Results",
+        "Strategy",
+        "StrategyError",
+        "backtest",
+    }
+
+
+def test_says_when_a_result_is_without_costs() -> None:
+    assert FREE.is_free
+    assert not CostModel(fee=0, spread=0, slippage=0.1).is_free
+    with pytest.raises(ValueError, match="slippage"):
+        CostModel(fee=0, spread=0)  # type: ignore[call-arg]
