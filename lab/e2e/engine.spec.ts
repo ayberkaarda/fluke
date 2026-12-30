@@ -37,7 +37,7 @@ const randomStudies = (files: Golden) =>
   page.evaluate((given) => (window as InPage).tools.randomStudies(given), files);
 
 test("the engine gives the answers of Python", async ({ browserName }) => {
-  const outcomes = { ...(await parts(golden)), studies: await studies(golden), random: await randomStudies(golden) };
+  const outcomes = { ...(await parts(golden)), studies: await studies(golden), randomStudies: await randomStudies(golden) };
   const rows = Object.entries(outcomes);
   expect(rows).toHaveLength(11);
   for (const [name, { wrong, exact, near }] of rows) {
