@@ -3,10 +3,11 @@
     uv run python -m studies.models                 the whole study
     uv run python -m studies.models --development   a small run with other seeds
 
-The design is in models.toml. The result is models.json; `--show` prints it as tables.
+The design is in models_2.toml. The result is models_2.json; `--show` prints it as tables.
 """
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import math
@@ -25,7 +26,8 @@ from scipy import stats
 
 from fluke import provenance
 from fluke.compiled import Floats
-from fluke.data.nulls import permuted
+from fluke.data.bars import Bars, Market
+from fluke.data.nulls import block_bootstrap, permuted
 from fluke.data.synthetic import PlantedSignal, SignalKind, Weather, World, market
 from fluke.engine import CostModel
 from fluke.honesty.ledger import Ledger
@@ -38,22 +40,29 @@ from fluke.models import (
     forecast_direction,
     forecast_volatility,
 )
-from fluke.models.direction import chances, opinions
-from fluke.models.features import REGIMES, features
+from fluke.models.direction import SURE
+from fluke.models.features import REGIMES
+from fluke.models.weeks import WeeksReport, forecast_weeks
 from studies.error_rates import interval
 from studies.ideal import expected_squares, storms
 from studies.runner import run_all, wait_if_paused
 
 HERE: Final = Path(__file__).parent
-DESIGN: Final = HERE / "models.toml"
-RESULT: Final = HERE / "models.json"
+DESIGN: Final = HERE / "models_2.toml"
+RESULT: Final = HERE / "models_2.json"
 CHUNK: Final = 5
 """Markets in one job."""
 PLAN: Final = Plan()
 SOURCES: Final = ("calibrated", "normal")
 STATES: Final = ("calm state", "stormy state")
-LEARNED: Final = (Answer.LOGISTIC, Answer.BOOSTED)
-WITHOUT_EDGE: Final = ("none", "permuted", "hidden")
+CONTROLS: Final = ("permuted", "redrawn", "signs")
+"""Markets that are made of the returns of one with reversal."""
+WITHOUT_EDGE: Final = ("none", "hidden", "permuted", "signs")
+"""Here a model can find nothing. In redrawn markets it can: they keep the drift of the source."""
+SURE_ANSWERS: Final = {
+    Answer.LOGISTIC: Answer.LOGISTIC_SURE,
+    Answer.BOOSTED: Answer.BOOSTED_SURE,
+}
 
 type Row = dict[str, float]
 """The number of the run, and everything that was measured in its market."""
@@ -67,15 +76,17 @@ class Cell:
     weather: str
     edge: str
     bars: int
+    seeds: int = 0
+    """The number that the seeds are made of. Matched markets come from the same one."""
     sure: tuple[float, ...] = ()
     fee: float = 0.0
     spread: float = 0.0
     slippage: float = 0.0
 
 
-def once(cell: Cell, base: int, number: int, run: int) -> Row:
+def once(cell: Cell, base: int, run: int) -> Row:
     """Everything about one market."""
-    seeds = np.random.SeedSequence([base, number, run]).generate_state(3)
+    seeds = np.random.SeedSequence([base, cell.seeds, run]).generate_state(3)
     first, second, third = (int(seed) for seed in seeds)
     with tempfile.TemporaryDirectory() as folder:
         ledger = Ledger.new(Path(folder) / "study.ledger")
@@ -119,69 +130,87 @@ def _volatility(cell: Cell, seed: int, ledger: Ledger) -> Row:
     return row
 
 
+def with_fair_signs(source: Market, seed: int) -> Market:
+    """The sizes of the returns in a random order, each up or down by the throw of a coin."""
+    random = np.random.default_rng([seed, 3])
+    sizes = random.permutation(np.abs(source.bars.returns()))
+    signs = 2.0 * random.integers(0, 2, len(sizes)) - 1
+    close = source.bars.close[0] * np.cumprod(np.append(1.0, 1 + signs * sizes))
+    bars = Bars.from_closes(source.bars.time, close)
+    return Market(f"{source.name}-signs-{seed}", bars, source.bars_per_year, source.origin)
+
+
 def _direction(cell: Cell, first: int, second: int, third: int, ledger: Ledger) -> Row:
     kind, *numbers = cell.edge.split()
     planted = None
     if numbers:
-        # The returns of a market with reversal, in another order. With momentum the drift stays.
-        name = "reversal" if kind == "permuted" else kind
+        # Controls come from a market with reversal. With momentum the drift would stay.
+        name = "reversal" if kind in CONTROLS else kind
         planted = PlantedSignal(
             kind=SignalKind(name), bars=int(numbers[0]), sharpe=float(numbers[1])
         )
     weather = Weather(cell.weather)
     prices = market(World(weather=weather, bars=cell.bars, seed=first, signal=planted))
     followed = None if prices.truth is None else prices.truth.signal
-    if kind == "permuted":
-        prices, followed = permuted(prices, second), None
+    if kind in CONTROLS:
+        followed = None
+        if kind == "permuted":
+            prices = permuted(prices, second)
+        elif kind == "redrawn":
+            prices = block_bootstrap(prices, second, 1)
+        else:
+            prices = with_fair_signs(prices, second)
     costs = CostModel(fee=cell.fee, spread=cell.spread, slippage=cell.slippage)
-    report = forecast_direction(prices, costs, ledger, Forecasts(PLAN))
-    judged, rose = report.judged, report.rose
     row: Row = {}
 
-    def count(name: str, said: Floats) -> None:
-        moved = ~np.isnan(rose[judged])
-        given, came = said[judged][moved], rose[judged][moved]
+    def count(name: str, said: Floats, rose: Floats) -> None:
+        moved = ~np.isnan(rose)
         row["bars"] = float(moved.sum())
-        row[f"answers {name}"] = float((given != 0).sum())
-        row[f"right {name}"] = float((given == 2 * came - 1).sum())
+        row[f"answers {name}"] = float((said[moved] != 0).sum())
+        row[f"right {name}"] = float((said[moved] == 2 * rose[moved] - 1).sum())
 
-    for answer, said in zip(report.answers, report.signals, strict=True):
-        count(answer, said)
-    if followed is not None:
-        count("ideal", followed)
-    for model in LEARNED:
-        # The same arguments as in the strategy, so that the answers are remembered.
-        chance = chances(prices.bars, model, PLAN, features)
-        for sure in cell.sure:
-            count(f"{model}|{sure}", opinions(chance, prices.bars, sure))
-    returns = report.results.returns
-    assert returns is not None  # noqa: S101
-    earned = returns[:, judged]
-    deviation = earned.std(axis=1, ddof=1)
-    ratios = np.divide(earned.mean(axis=1), deviation, out=np.zeros(7), where=deviation > 0)
-    for answer, ratio in zip(report.answers, ratios, strict=True):
-        row[f"sharpe {answer}"] = float(ratio * math.sqrt(prices.bars_per_year))
-    row["against luck"] = float(luck_tests(earned, third).against_luck)
+    # Every setting that is compared goes through the engine and stands in the ledger.
+    asked = [Forecasts(PLAN)]
+    asked += [Forecasts(PLAN, tuple(SURE_ANSWERS.values()), sure) for sure in cell.sure]
+    earned = []
+    for place, forecasts in enumerate(asked):
+        report = forecast_direction(prices, costs, ledger, forecasts)
+        judged = report.judged
+        assert report.results.returns is not None  # noqa: S101
+        for answer, said, got in zip(
+            report.answers, report.signals, report.results.returns, strict=True
+        ):
+            name = f"{answer}|{forecasts.sure}" if place else str(answer)
+            count(name, said[judged], report.rose[judged])
+            net = got[judged]
+            deviation = net.std(ddof=1)
+            ratio = net.mean() / deviation if deviation > 0 else 0.0
+            row[f"sharpe {name}"] = float(ratio * math.sqrt(prices.bars_per_year))
+            earned.append(net)
+        if followed is not None:
+            count("ideal", followed[judged], report.rose[judged])
+    row["trials"] = float(ledger.trials())
+    row["against luck"] = float(luck_tests(np.stack(earned), third).against_luck)
     return row
 
 
-type Task = tuple[Cell, int, int, int, int]
-"""The cell, the base of the seeds, the number of the cell, and the first and last run."""
+type Task = tuple[Cell, int, int, int]
+"""The cell, the base of the seeds, and the first and last run."""
 
 
 def job(settings: Task) -> list[Row]:
     """Some markets of one cell."""
-    cell, base, number, first, last = settings
+    cell, base, first, last = settings
     rows = []
     for run in range(first, last):
         wait_if_paused()
-        rows.append(once(cell, base, number, run))
+        rows.append(once(cell, base, run))
     return rows
 
 
 def fits(settings: Task, result: object) -> bool:
     """Whether these are all markets of the job, each with the same finite numbers."""
-    _, _, _, first, last = settings
+    _, _, first, last = settings
     if not isinstance(result, list) or len(result) != last - first:
         return False
     for run, row in zip(range(first, last), result, strict=True):
@@ -198,13 +227,36 @@ def cells(design: dict[str, Any]) -> list[Cell]:
     """All kinds of markets, in a fixed order."""
     bars = design["bars"]
     given = design["direction"]
-    found = [Cell("volatility", name, "none", bars) for name in design["volatility"]["weathers"]]
     costs = {name: given[name] for name in ("fee", "spread", "slippage")}
-    return found + [
-        Cell("direction", weather, edge, bars, tuple(given["sure"]), **costs)
-        for weather in given["weathers"]
-        for edge in given["edges"]
+    found = [
+        Cell("volatility", name, "none", bars, number)
+        for number, name in enumerate(design["volatility"]["weathers"])
     ]
+    for weather in given["weathers"]:
+        source = len(found) + [edge.split()[0] for edge in given["edges"]].index("permuted")
+        for edge in given["edges"]:
+            seeds = source if edge.split()[0] in CONTROLS else len(found)
+            found.append(
+                Cell("direction", weather, edge, bars, seeds, tuple(given["sure"]), **costs)
+            )
+    return found
+
+
+def page(design: dict[str, Any], base: int) -> WeeksReport:
+    """The one market that the page shows. Its seed is the one of the first market of the study."""
+    given = design["page"]
+    seed = int(np.random.SeedSequence([base, 0, 0]).generate_state(1)[0])
+    world = World(
+        weather=Weather(given["weather"]),
+        bars=given["bars"],
+        seed=seed,
+        volatility=given["volatility"],
+        bars_per_year=given["bars_per_year"],
+        signal=PlantedSignal.model_validate(given["signal"]),
+    )
+    costs = CostModel(**{name: given[name] for name in ("fee", "spread", "slippage")})
+    with tempfile.TemporaryDirectory() as folder:
+        return forecast_weeks(world, costs, Ledger.new(Path(folder) / "page.ledger"))
 
 
 def study(*, development: bool, workers: int, runs: int | None) -> dict[str, object]:
@@ -223,7 +275,7 @@ def study(*, development: bool, workers: int, runs: int | None) -> dict[str, obj
         plan.append((number, cell, wanted))
         for first in range(0, wanted, CHUNK):
             last = min(first + CHUNK, wanted)
-            jobs.append((f"{number}-{first}-{last}", (cell, base, number, first, last)))
+            jobs.append((f"{number}-{first}-{last}", (cell, base, first, last)))
     commit = (origin.commit or "none")[:12]
     kept = HERE / "runs" / f"models-{base}-{digest[:12]}-{commit}.jsonl"
     started = time.monotonic()
@@ -239,7 +291,17 @@ def study(*, development: bool, workers: int, runs: int | None) -> dict[str, obj
         table.append(
             {"part": cell.part, "weather": cell.weather, "edge": cell.edge, **columns(rows)}
         )
-    return {"design": digest, "base": base, "origin": origin.model_dump(), "cells": table}
+    told = page(design, base)
+    return {
+        "design": digest,
+        "base": base,
+        "origin": origin.model_dump(),
+        "cells": table,
+        # Without the single weeks. The function gives them again.
+        "page": {
+            name: value for name, value in dataclasses.asdict(told).items() if name != "weeks"
+        },
+    }
 
 
 def columns(rows: list[Row]) -> dict[str, object]:
@@ -262,11 +324,11 @@ class Mean:
 
     value: float
     error: float
-    markets: int
+    freedom: float
 
     def ends(self, level: float = 0.95) -> tuple[float, float]:
         """The interval of Student."""
-        reach = float(stats.t.ppf((1 + level) / 2, self.markets - 1)) * self.error
+        reach = float(stats.t.ppf((1 + level) / 2, self.freedom)) * self.error
         return self.value - reach, self.value + reach
 
     def differs(self, value: float, comparisons: int) -> int:
@@ -277,9 +339,8 @@ class Mean:
 
 def mean(values: Floats) -> Mean:
     """Each market counts the same."""
-    return Mean(
-        float(values.mean()), float(values.std(ddof=1)) / math.sqrt(len(values)), len(values)
-    )
+    count = len(values)
+    return Mean(float(values.mean()), float(values.std(ddof=1)) / math.sqrt(count), count - 1)
 
 
 def share(parts: Floats, wholes: Floats) -> Mean:
@@ -287,7 +348,24 @@ def share(parts: Floats, wholes: Floats) -> Mean:
     value = parts.sum() / wholes.sum()
     residuals = (parts - value * wholes) / wholes.mean()
     error = math.sqrt(float((residuals**2).sum()) / (len(parts) - 1) / len(parts))
-    return Mean(float(value), error, len(parts))
+    return Mean(float(value), error, len(parts) - 1)
+
+
+def together(strata: list[Mean]) -> Mean:
+    """The mean of the kinds of weather, which have the same weight in the design.
+
+    The error comes from inside of each kind only, as the kinds are fixed and not drawn. The degrees
+    of freedom are those of Welch and Satterthwaite.
+    """
+    count = len(strata)
+    squares = [(one.error / count) ** 2 for one in strata]
+    total = sum(squares)
+    rest = sum(square**2 / one.freedom for square, one in zip(squares, strata, strict=True))
+    return Mean(
+        sum(one.value for one in strata) / count,
+        math.sqrt(total),
+        total**2 / rest if rest else strata[0].freedom,
+    )
 
 
 def _of(row: dict[str, Any], name: str) -> Floats:
@@ -323,6 +401,7 @@ def shown(result: dict[str, Any]) -> str:
             *_shown_directions(ways),
             *_shown_abstention(ways),
             *_shown_engine(ways),
+            *_shown_page(result["page"]),
         ]
     )
 
@@ -423,43 +502,55 @@ def _groups(ways: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def _joined(rows: list[dict[str, Any]], name: str) -> Floats:
-    return np.concatenate([_of(row, name) for row in rows])
-
-
 def _right(rows: list[dict[str, Any]], name: str) -> Mean | None:
-    answers = _joined(rows, f"answers {name}")
-    return share(_joined(rows, f"right {name}"), answers) if answers.sum() else None
+    """The share of right answers, or None if one kind of weather has no answer at all."""
+    given = [_of(row, f"answers {name}") for row in rows]
+    if not all(answers.sum() for answers in given):
+        return None
+    return together(
+        [share(_of(row, f"right {name}"), n) for row, n in zip(rows, given, strict=True)]
+    )
+
+
+def _kind(edge: str) -> str:
+    return edge.split(maxsplit=1)[0]
 
 
 def _shown_directions(ways: list[dict[str, Any]]) -> list[str]:
     groups = _groups(ways)
-    learned = [answer for answer in Answer if answer not in tuple(Answer)[:3]]
-    empty = sum(edge.split()[0] in WITHOUT_EDGE for edge in groups)
+    rivals = (*tuple(Answer)[:3], Answer.LOGISTIC)
+    learned = tuple(Answer)[3:]
+    empty = sum(_kind(edge) in WITHOUT_EDGE for edge in groups)
+    planted = sum(_kind(edge) not in (*WITHOUT_EDGE, *CONTROLS) for edge in groups)
     names = [*map(str, Answer), "ideal"]
     lines, against, every = [], [], []
     for edge, rows in groups.items():
         line = [edge]
         for name in names:
-            known = f"right {name}" in rows[0]["values"]
-            found = _right(rows, name) if known else None
+            found = _right(rows, name) if f"right {name}" in rows[0]["values"] else None
             text = "" if found is None else _shown(found, _percent)
-            if found and name in learned and edge.split()[0] in WITHOUT_EDGE:
-                text += " **found something false**" * bool(
-                    found.differs(0.5, empty * len(learned))
-                )
+            false = found and name in learned and _kind(edge) in WITHOUT_EDGE
+            if found and false and found.differs(0.5, empty * len(learned)):
+                text += " **not 50 %**"
             line.append(text)
         lines.append(line)
-        if edge.split()[0] not in WITHOUT_EDGE:
+        if _kind(edge) not in (*WITHOUT_EDGE, *CONTROLS):
             line = [edge]
-            for rival in (*tuple(Answer)[:3], Answer.LOGISTIC):
-                both = _joined(rows, f"right {Answer.BOOSTED}") - _joined(rows, f"right {rival}")
-                found = share(both, _joined(rows, "bars"))
+            for rival in rivals:
+                found = together(
+                    [
+                        share(
+                            _of(row, f"right {Answer.BOOSTED}") - _of(row, f"right {rival}"),
+                            _of(row, "bars"),
+                        )
+                        for row in rows
+                    ]
+                )
                 word = {-1: "**worse**", 0: "no difference shown", 1: "better"}
                 line.append(
                     _shown(found, lambda x: f"{100 * x:+.2f}")
                     + ", "
-                    + word[found.differs(0, 4 * (len(groups) - empty))]
+                    + word[found.differs(0, len(rivals) * planted)]
                 )
             against.append(line)
         for row in rows:
@@ -468,12 +559,12 @@ def _shown_directions(ways: list[dict[str, Any]]) -> list[str]:
                 [edge, row["weather"], *("" if c is None else _percent(c.value) for c in cells_)]
             )
     return [
-        "Share of right answers among those given, all kinds of weather together.",
+        "Share of right answers among those given, the four kinds of weather with equal weights.",
         "",
-        *_table(["Planted", *names], lines),
+        *_table(["Planted", *names[:-1], "follower of the signal, all bars"], lines),
         "Right answers of the boosted trees minus those of others, in points of 100 bars.",
         "",
-        *_table(["Planted", *map(str, tuple(Answer)[:4])], against),
+        *_table(["Planted", *map(str, rivals)], against),
         "Each world alone.",
         "",
         *_table(["Planted", "World", *map(str, Answer)], every),
@@ -482,47 +573,93 @@ def _shown_directions(ways: list[dict[str, Any]]) -> list[str]:
 
 def _shown_abstention(ways: list[dict[str, Any]]) -> list[str]:
     lines = []
-    for edge, rows in _groups(ways).items():
-        for model in LEARNED:
-            line = [edge, str(model)]
-            for name in rows[0]["values"]:
-                if name.startswith(f"answers {model}|"):
-                    key = name.removeprefix("answers ")
-                    given = share(_joined(rows, name), _joined(rows, "bars"))
-                    found = _right(rows, key)
-                    right = "none" if found is None else _percent(found.value)
-                    line.append(f"{given.value:.0%}: {right}")
-            lines.append(line)
-    levels = [
-        f"{float(name.partition('|')[2]):.0%} sure"
+    levels = sorted(
+        float(name.partition("|")[2])
         for name in ways[0]["values"]
-        if name.startswith(f"answers {Answer.BOOSTED}|")
-    ]
+        if name.startswith(f"answers {Answer.BOOSTED_SURE}|")
+    )
+    levels = sorted([*levels, SURE])
+    for edge, rows in _groups(ways).items():
+        for model in SURE_ANSWERS.values():
+            line = [edge, str(model)]
+            for level in levels:
+                key = str(model) if level == SURE else f"{model}|{level}"
+                given = together(
+                    [share(_of(row, f"answers {key}"), _of(row, "bars")) for row in rows]
+                )
+                found = _right(rows, key)
+                right = "" if found is None else ": " + _shown(found, _percent)
+                line.append(f"{given.value:.1%}{right}")
+            lines.append(line)
     return [
-        "Share of bars with an answer, and the share of right ones among them.",
+        "Share of bars with an answer, and the share of right ones among them, by threshold.",
         "",
-        *_table(["Planted", "Model", *levels], lines),
+        *_table(["Planted", "Model", *(f"{level:.0%}" for level in levels)], lines),
     ]
 
 
 def _shown_engine(ways: list[dict[str, Any]]) -> list[str]:
-    lines = []
+    def ratio(rows: list[dict[str, Any]], name: str) -> Mean:
+        return together([mean(_of(row, f"sharpe {name}")) for row in rows])
+
+    def shown_(one: Mean) -> str:
+        return f"{one.value:+.2f} ± {one.value - one.ends()[0]:.2f}"
+
+    def rate(hits: int, runs: int) -> str:
+        low, high = interval(hits, runs)
+        return f"{hits} of {runs} = {hits / runs:.1%} ({low:.1%} to {high:.1%})"
+
+    lines, gates, verdicts = [], [], []
     for edge, rows in _groups(ways).items():
-        ratios = [mean(_joined(rows, f"sharpe {answer}")) for answer in Answer]
-        verdicts = _joined(rows, "against luck")
-        low, high = interval(int(verdicts.sum()), len(verdicts))
-        lines.append(
-            [
-                edge,
-                *(f"{one.value:+.2f} ± {one.value - one.ends()[0]:.2f}" for one in ratios),
-                f"{verdicts.mean():.1%} ({low:.1%} to {high:.1%})",
-            ]
-        )
+        lines.append([edge, *(shown_(ratio(rows, str(answer))) for answer in Answer)])
+        line = [edge]
+        for model in SURE_ANSWERS.values():
+            open_, gated = f"{model}|0.0", str(model)
+            change = together(
+                [mean(_of(row, f"sharpe {gated}") - _of(row, f"sharpe {open_}")) for row in rows]
+            )
+            line += [shown_(ratio(rows, open_)), shown_(ratio(rows, gated)), shown_(change)]
+        gates.append(line)
+        hits = [int(_of(row, "against luck").sum()) for row in rows]
+        runs = [len(_of(row, "against luck")) for row in rows]
+        each = [rate(hit, run) for hit, run in zip(hits, runs, strict=True)]
+        verdicts.append([edge, rate(sum(hits), sum(runs)), *each])
+    pair = ["always", "only if sure", "difference"]
     return [
-        "Annual Sharpe ratio of the judged bars after costs, and how often both tests speak "
-        "against luck for the best of the seven.",
+        "Annual Sharpe ratio of the judged bars after costs.",
         "",
-        *_table(["Planted", *map(str, Answer), "not explained by luck alone"], lines),
+        *_table(["Planted", *map(str, Answer)], lines),
+        "The calibrated chance with and without the threshold: logistic regression, then trees.",
+        "",
+        *_table(["Planted", *pair, *pair], gates),
+        "Both tests speak against luck for the best of all ways that were compared. The interval "
+        "of all four is for the mean rate; it is wide enough if the rates differ (Hoeffding 1956).",
+        "",
+        *_table(["Planted", "all", *(row["weather"] for row in rows)], verdicts),
+    ]
+
+
+def _shown_page(found: dict[str, Any]) -> list[str]:
+    def told(name: str) -> str:
+        return f"{found[name]['right']} of {found[name]['answered']}"
+
+    return [
+        f"The market of the page: seed {found['seed']}, {found['learned']} weeks of learning.",
+        "",
+        *_table(
+            ["Regime", "Promised", "Kept", "Weeks"],
+            [
+                [str(one[k]) for k in ("regime", "promised", "kept", "weeks")]
+                for one in found["coverage"]
+            ],
+        ),
+        f"Opinions right: {told('opinions')}. Always answering: {told('every_week')}. "
+        f"Always up: {told('always_up')}.",
+        "",
+        *_table(
+            ["Threshold", "Answered", "Right"],
+            [[str(one[k]) for k in ("sure", "answered", "right")] for one in found["abstention"]],
+        ),
     ]
 
 
