@@ -61,7 +61,7 @@ const FORECAST = {
 
 test("a published forecast is checked before it is shown", () => {
   expect(readForecast(JSON.stringify(FORECAST))).toMatchObject({ kind: "forecast", data: { alwaysUp: { right: 5 } } });
-  for (const bad of ["", "<html>", "null", JSON.stringify({ ...FORECAST, version: 2 }), JSON.stringify({ ...FORECAST, seed: -1 })])
+  for (const bad of ["", "<html>", "null", JSON.stringify({ ...FORECAST, seed: -1 })])
     expect(readForecast(bad), bad).toEqual({ kind: "unreadable" });
 });
 

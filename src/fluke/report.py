@@ -81,6 +81,12 @@ class Rise(_Part):
     low: Share
     high: Share
 
+    @model_validator(mode="after")
+    def _in_order(self) -> Self:
+        if self.low > self.high:
+            raise ValueError("The low end of a probability is above the high one")
+        return self
+
 
 class Period(_Part):
     """One forecast, and what happened."""
@@ -100,12 +106,24 @@ class Coverage(_Part):
     kept: Count
     periods: Count
 
+    @model_validator(mode="after")
+    def _possible(self) -> Self:
+        if self.kept > self.periods:
+            raise ValueError("More periods were inside the range than there are")
+        return self
+
 
 class Answers(_Part):
     """How many periods a model gave an answer for, and how many of these were right."""
 
     answered: Count
     right: Count
+
+    @model_validator(mode="after")
+    def _possible(self) -> Self:
+        if self.right > self.answered:
+            raise ValueError("More answers were right than were given")
+        return self
 
 
 class Forecast(_Part):
