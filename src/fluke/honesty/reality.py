@@ -11,7 +11,8 @@ import numpy as np
 from fluke.compiled import Floats, Ints, parallel_kernel, prange, thread_limit
 
 RESAMPLES: Final = 2000
-CHUNK: Final = 64
+CHUNK: Final = 16
+"""Variants that are resampled together. Their sums fit into the cache of one core."""
 
 
 def reality_check(
@@ -73,6 +74,8 @@ def _largest(totals: Floats, squares: Floats, starts: Ints, ends: Ints, first: I
     largest = np.full((chunks, len(first) - 1), -np.inf)
     for c in prange(chunks):
         low, high = c * CHUNK, min((c + 1) * CHUNK, variants)
+        # A copy of its own, in which the sums of one bar lie next to each other.
+        some, others = totals[:, low:high].copy(), squares[:, low:high].copy()
         total, square = np.empty(high - low), np.empty(high - low)
         for r in range(len(first) - 1):
             total[:] = 0.0
@@ -80,8 +83,8 @@ def _largest(totals: Floats, squares: Floats, starts: Ints, ends: Ints, first: I
             for i in range(first[r], first[r + 1]):
                 a, b = starts[i], ends[i]
                 for v in range(high - low):
-                    total[v] += totals[b, low + v] - totals[a, low + v]
-                    square[v] += squares[b, low + v] - squares[a, low + v]
+                    total[v] += some[b, v] - some[a, v]
+                    square[v] += others[b, v] - others[a, v]
             for v in range(high - low):
                 mean = total[v] / bars
                 variance = (square[v] - total[v] * mean) / (bars - 1)
