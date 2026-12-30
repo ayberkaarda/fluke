@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+/dist/
+node_modules/
+/lab/dist/
+/lab/test-results/
+/lab/playwright-report/
+.env
+*.log
+# Prices from real markets stay on the computer that downloaded them.
+/data/
+*.parquet
