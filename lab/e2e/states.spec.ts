@@ -68,6 +68,19 @@ test("a missing forecast is said, and the other places go on", async ({ page }) 
   await check(page);
 });
 
+test("the headlines of the forecast follow its numbers", async ({ page }) => {
+  await page.goto("./standin.html#forecast");
+  await expect(heading(page)).toHaveText("How far: yes. Which way: rarely.");
+  await expect(page.locator(".low")).toContainText("Over all weeks, yes.");
+  await expect(page.locator(".low")).toContainText("Silence makes it better");
+  await page.goto("./standin.html?forecast=weak#forecast");
+  await expect(heading(page)).toHaveText("How far: less sure than it says. Which way: no better than a coin.");
+  await expect(page.locator(".facts")).toContainText("no more than a coin may get by luck");
+  await expect(page.locator(".low")).toContainText("the model promised too much");
+  await expect(page.locator(".low")).toContainText("Silence does not clearly help");
+  await check(page);
+});
+
 test("own prices are read, kept closed and built on", async ({ page }) => {
   await page.goto("./standin.html#prices");
   await choose(page, "prices.csv", days(2000));

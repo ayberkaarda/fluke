@@ -41,7 +41,8 @@ export interface Behaviour {
   readonly silent?: keyof Engine;
   readonly broken?: keyof Engine;
   readonly verdict?: "disagree" | "luck" | "beyond" | "too-few-bars" | "opened-before";
-  readonly forecast?: "missing" | "unreadable";
+  /** "weak" is a model that keeps none of its promises. */
+  readonly forecast?: "missing" | "unreadable" | "weak";
 }
 
 interface Market {
@@ -269,6 +270,8 @@ function judge(request: AuditRequest, market: Market, trials: number, openings: 
   const { closes, info } = market;
   const count = { trials, inMarket: trials, finalOpenings: openings };
   const report = lookAhead(request.rules, market);
+  if (report.outcome === "leak")
+    return { verdict: { kind: "no-verdict", reason: "uses bars that were not known yet", steps: [] }, curves: null, lookAhead: report, count };
   const all = request.rules.map((rule) => ({ rule: honest(rule), net: path(honest(rule), closes, 0, info.searchReturns, COST) }));
   const best = all.reduce((a, b) => (b.net.metrics.sharpe > a.net.metrics.sharpe ? b : a));
   const claimed = path(best.rule, closes, 0, info.searchReturns, 0);
@@ -345,7 +348,7 @@ function runRace(request: RaceRequest, market: Market): RaceResult {
   };
 }
 
-function forecast(): ForecastData {
+function forecast(weak: boolean): ForecastData {
   const next = random(12);
   const shock = normal(next);
   const periods = Array.from({ length: 60 }, (_, i) => {
@@ -374,7 +377,7 @@ function forecast(): ForecastData {
     coverage: [
       cover("all", 0.5, 497, 1000),
       cover("all", 0.8, 803, 1000),
-      cover("all", 0.9, 896, 1000),
+      cover("all", 0.9, weak ? 851 : 896, 1000),
       cover("all", 0.95, 944, 1000),
       cover("calm", 0.9, 285, 333),
       cover("usual", 0.9, 303, 333),
@@ -388,6 +391,8 @@ function forecast(): ForecastData {
       { answered: 1000, right: 516 },
     ],
     alwaysUp: { answered: 1000, right: 508 },
+    opinions: weak ? { answered: 400, right: 199 } : { answered: 400, right: 222 },
+    learned: 700,
     commit: "test-data",
     seed: 12,
   };
@@ -533,7 +538,8 @@ export function standin(how: Behaviour = {}): Engine {
     },
     async forecast() {
       await guard("forecast");
-      return how.forecast === undefined ? { kind: "forecast", data: forecast() } : { kind: how.forecast };
+      if (how.forecast === "missing" || how.forecast === "unreadable") return { kind: how.forecast };
+      return { kind: "forecast", data: forecast(how.forecast === "weak") };
     },
     forget(id) {
       markets.delete(id);
