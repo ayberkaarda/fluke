@@ -114,3 +114,11 @@ def test_the_pages_are_not_built_without_the_forecast() -> None:
     text = (ROOT / ".github/workflows/pages.yml").read_text(encoding="utf-8")
     look, build = "test -s lab/public/data/forecast.json", "pnpm --dir lab build"
     assert text.index(look) < text.index(build) < text.index("release.py check-site")
+
+
+def test_an_unknown_address_leads_to_the_published_lab() -> None:
+    text = (ROOT / "lab/public/404.html").read_text(encoding="utf-8")
+    assert re.search(r'http-equiv="refresh" content="0; url=/fluke/"', text)
+    addresses = re.findall(r'(?:href|src)="([^"]*)"', text)
+    assert addresses
+    assert all(address.startswith("/fluke/") for address in addresses)
