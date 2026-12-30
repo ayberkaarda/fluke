@@ -14,3 +14,5 @@ node_modules/
 # Prices from real markets stay on the computer that downloaded them.
 /data/
 *.parquet
+# Unfinished results of long calculations.
+/studies/runs/
