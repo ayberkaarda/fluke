@@ -23,6 +23,8 @@ TERMS: Final = f"{HOST}/pages/faculty/ken.french/data_library.html"
 SETS: Final = (5, 10, 12, 17, 30, 38, 48, 49)
 MAX_DOWNLOAD: Final = 20_000_000
 MAX_CONTENT: Final = 100_000_000
+MAX_ENTRIES: Final = 16
+"""Files in the archive before it is even opened. More would only fill the memory."""
 TRADING_DAYS: Final = 252.0
 
 SECTION: Final = "Average Value Weighted Returns -- Daily"
@@ -61,14 +63,20 @@ def download(
 def _fetch(url: str, transport: httpx.BaseTransport | None) -> bytes:
     """Get a file. A redirect to another place is an error, and so is a file that is too large."""
     content = bytearray()
+    # Compressed answers are refused: they could grow beyond the limit while they are unpacked.
+    plain = {"accept-encoding": "identity"}
     try:
         with (
-            httpx.Client(transport=transport, timeout=60, follow_redirects=False) as client,
+            httpx.Client(
+                transport=transport, timeout=60, follow_redirects=False, headers=plain
+            ) as client,
             client.stream("GET", url) as response,
         ):
             if response.status_code != httpx.codes.OK:
                 raise DataError(f"The server answered {response.status_code} for {url}")
-            for part in response.iter_bytes():
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                raise DataError("The server sent a compressed answer that nobody asked for")
+            for part in response.iter_raw():
                 content += part
                 if len(content) > MAX_DOWNLOAD:
                     raise DataError(f"The file is larger than {MAX_DOWNLOAD} bytes")
@@ -79,11 +87,16 @@ def _fetch(url: str, transport: httpx.BaseTransport | None) -> bytes:
 
 def _unpack(content: bytes) -> str:
     """The only file of the archive, read in memory. Nothing is unpacked to the disk."""
+    if content.count(b"PK\x01\x02") > MAX_ENTRIES:
+        raise DataError("The archive does not hold exactly one CSV file")
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             entries = archive.infolist()
             if len(entries) != 1 or not entries[0].filename.lower().endswith(".csv"):
                 raise DataError("The archive does not hold exactly one CSV file")
+            # Only these methods unpack no more than was asked for. Others fill the memory first.
+            if entries[0].compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise DataError("The archive uses an unusual compression")
             with archive.open(entries[0]) as file:
                 # The size in the archive may be a lie, so the reading itself is limited.
                 text = file.read(MAX_CONTENT + 1)
@@ -116,8 +129,14 @@ def read(text: str, origin: Origin) -> list[Market]:
 
     days: list[str] = []
     rows: list[list[float]] = []
+    ended = False
     for number, line in enumerate(lines[first + 1 :], first + 2):
         if not line.strip():
+            ended = True
+            continue
+        if ended:
+            if DAY.fullmatch(line.split(",")[0].strip()):
+                raise DataError(f"Line {number} goes on with returns after an empty line")
             break
         day, *values = (value.strip() for value in line.split(","))
         if not DAY.fullmatch(day) or len(values) != len(names):

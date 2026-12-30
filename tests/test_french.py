@@ -2,6 +2,8 @@
 
 import io
 import zipfile
+import zlib
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import httpx
@@ -46,8 +48,16 @@ def archive(text: str, name: str = "5_Industry_Portfolios_Daily.csv") -> bytes:
     return buffer.getvalue()
 
 
+class Body(httpx.SyncByteStream):
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield self.content
+
+
 def server(body: bytes, status: int = 200) -> httpx.MockTransport:
-    return httpx.MockTransport(lambda _: httpx.Response(status, content=body))
+    return httpx.MockTransport(lambda _: httpx.Response(status, stream=Body(body)))
 
 
 def test_downloads_one_market_for_each_industry() -> None:
@@ -55,7 +65,7 @@ def test_downloads_one_market_for_each_industry() -> None:
 
     def answer(request: httpx.Request) -> httpx.Response:
         asked.append(request)
-        return httpx.Response(200, content=archive(content(*DAYS)))
+        return httpx.Response(200, stream=Body(archive(content(*DAYS))))
 
     markets = download(5, NOW, httpx.MockTransport(answer))
     assert [str(request.url) for request in asked] == [address(5)]
@@ -92,6 +102,7 @@ def test_starts_after_the_last_missing_return_and_says_so() -> None:
         (content(*DAYS, names=("A", "A", "B", "C", "D")), "names of industries"),
         (content(*DAYS, names=("A", "../x", "B", "C", "D")), "names of industries"),
         (content(), "no returns"),
+        (content(*DAYS[:2], "", *DAYS[2:]), "Line 8 goes on with returns"),
     ],
 )
 def test_refuses_a_file_in_another_format(text: str, message: str) -> None:
@@ -128,6 +139,41 @@ def test_refuses_answers_that_are_not_the_file(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(french, "MAX_DOWNLOAD", 50)
     with pytest.raises(DataError, match="larger than 50"):
         download(5, NOW, server(good))
+
+
+def test_never_unpacks_an_answer_that_was_compressed_on_the_way() -> None:
+    """A small answer could fill the memory before any limit is checked."""
+    asked: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        body = zlib.compress(archive(content(*DAYS)))
+        return httpx.Response(200, headers={"content-encoding": "deflate"}, stream=Body(body))
+
+    with pytest.raises(DataError, match="compressed answer"):
+        download(5, NOW, httpx.MockTransport(answer))
+    assert asked[0].headers["accept-encoding"] == "identity"
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_refuses_methods_that_unpack_more_than_was_asked_for(method: int) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", method) as file:
+        file.writestr("a.csv", content(*DAYS))
+    with pytest.raises(DataError, match="unusual compression"):
+        download(5, NOW, server(buffer.getvalue()))
+
+
+def test_does_not_open_an_archive_with_a_long_list_of_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as file:
+        for i in range(100):
+            file.writestr(f"{i}.csv", "")
+    monkeypatch.setattr(zipfile, "ZipFile", None)
+    with pytest.raises(DataError, match="exactly one CSV"):
+        download(5, NOW, server(buffer.getvalue()))
 
 
 def test_reports_a_failed_connection() -> None:
