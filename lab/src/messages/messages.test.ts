@@ -18,9 +18,7 @@ test("no text recommends anything", () => {
   ];
   for (const [locale, texts] of Object.entries(messages))
     for (const [key, text] of Object.entries(texts))
-      // In how many months something gained is a count and no praise.
-      for (const words of forbidden)
-        expect(text.replace("profitable in {k} of {m}", ""), `${locale}.${key}`).not.toMatch(words);
+      for (const words of forbidden) expect(text, `${locale}.${key}`).not.toMatch(words);
 });
 
 test.each([

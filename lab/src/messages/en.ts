@@ -187,7 +187,7 @@ export const en = {
   "race.other": "Try another market",
   "race.leader": "In front now: no. {n}",
   "race.winner": "The winner: no. {n}",
-  "race.right": "profitable in {k} of {m} months",
+  "race.right": "made money in {k} of {m} months",
   "race.same": "The same rules, new data, 2 years",
   "race.sameShort": "New data,\n2 years",
   "race.who": "Who will win?",
@@ -198,9 +198,9 @@ export const en = {
   "race.whyStart": "All 1,000 rules see the same prices. None of them knows anything.",
   "race.whyNow": "If it was only luck, nothing helps the winner on new data.",
   "race.whyLuck":
-    "It was profitable in {k} of {m} months. It never knew anything. One of 1,000 had to be first.",
+    "It made money in {k} of {m} months. It never knew anything. One of 1,000 had to be first.",
   "race.whyTwice":
-    "It was profitable in {k} of {m} months. This time luck came twice. That happens too: try another market.",
+    "It made money in {k} of {m} months. This time luck came twice. That happens too: try another market.",
   "race.label": "1,000 rules, ordered by return",
   "race.labelEnd": "1,000 rules. The winner of the old data, {p}, is number {n} on new data.",
 
