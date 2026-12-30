@@ -7,6 +7,7 @@ __pycache__/
 /dist/
 node_modules/
 /lab/dist/
+/lab/dist-standin/
 /lab/test-results/
 /lab/playwright-report/
 .env
