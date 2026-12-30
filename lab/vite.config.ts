@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
@@ -5,6 +6,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig(({ mode }) => ({
   // Relative addresses, because GitHub Pages serves the site from a sub-folder.
   base: "./",
+  define: { FORECAST_IS_PUBLISHED: JSON.stringify(existsSync("public/data/forecast.json")) },
   build: {
     // An inlined file would become a data: address, which the content security policy forbids.
     assetsInlineLimit: 0,
