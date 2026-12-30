@@ -1,55 +1,53 @@
 import math
+from itertools import product
 
 import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from scipy import stats
 
 from fluke.compiled import Floats
 from fluke.models.calibration import (
     KNOWN,
     LEVELS,
-    MEMORY,
     NEIGHBOURS,
     RATE,
-    adaptive_reach,
     chance_of_a_rise,
     ranges,
 )
 
 
-def plain_reach(errors: Floats, level: float, horizon: int) -> Floats:
-    """The same rule, written down slowly and in other words."""
-    reach: list[float] = []
-    for t in range(len(errors)):
-        known = [float(e) for e in errors[: max(t - horizon + 1, 0)] if not math.isnan(e)]
-        misses = [
-            float(errors[s] > reach[s])
-            for s in range(max(t - horizon + 1, 0))
-            if not math.isnan(errors[s]) and not math.isnan(reach[s])
-        ]
-        if len(known) < KNOWN or math.isnan(errors[t - horizon]):
-            reach.append(math.nan)
+def plain_ranges(errors: Floats, horizon: int) -> Floats:
+    """The same rule, computed anew at each bar from the whole past."""
+    n = len(errors)
+    reach = np.full((len(LEVELS), n), np.nan)
+    for t in range(n):
+        done = [s for s in range(max(t - horizon + 1, 0)) if not math.isnan(errors[s])]
+        if len(done) < KNOWN:
             continue
-        asked = (1 - level) + RATE * sum((1 - level) - miss for miss in misses)
-        have = sorted(known[-MEMORY:])
-        place = math.ceil((len(have) + 1) * (1 - asked) - 1e-9)
-        reach.append(have[min(max(place, 1), len(have)) - 1])
-    return np.array(reach)
+        first = sorted(errors[done[:KNOWN]])
+        for i, level in enumerate(LEVELS):
+            place = math.ceil((KNOWN + 1) * level - 1e-9)
+            given = [s for s in done if not math.isnan(reach[i, s])]
+            missed = sum(float(errors[s] > reach[i, s]) for s in given)
+            wanted = first[place - 1] + RATE * (missed - len(given) * (1 - level))
+            reach[i, t] = wanted if i == 0 else max(wanted, reach[i - 1, t])
+    return reach
 
 
 @pytest.mark.parametrize("horizon", [1, 5])
-def test_the_reach_agrees_with_a_plain_version(horizon: int) -> None:
+def test_the_ranges_agree_with_a_plain_version(horizon: int) -> None:
     random = np.random.default_rng(1)
-    errors = np.abs(random.standard_normal(900)) * np.repeat([1.0, 3.0, 0.5], 300)
+    errors = np.abs(random.standard_normal(700)) * np.repeat([1.0, 3.0, 0.2, 1.0], 175)
     errors[:40] = np.nan
-    for level in LEVELS:
-        found = adaptive_reach(errors, level, horizon)
-        np.testing.assert_array_equal(found, plain_reach(errors, level, horizon))
-        assert np.isnan(found[: 40 + KNOWN + horizon - 1]).all()
-        assert not np.isnan(found[40 + KNOWN + horizon - 1 :]).any()
+    found = ranges(errors, horizon)
+    np.testing.assert_allclose(found, plain_ranges(errors, horizon), rtol=1e-10)
+    assert np.isnan(found[:, : 40 + KNOWN + horizon - 1]).all()
+    assert not np.isnan(found[:, 40 + KNOWN + horizon - 1 :]).any()
 
 
-def test_the_reach_uses_no_error_that_is_not_known_yet() -> None:
+def test_the_ranges_use_no_error_that_is_not_known_yet() -> None:
     random = np.random.default_rng(2)
     errors = np.abs(random.standard_normal(1000))
     whole = ranges(errors, 5)
@@ -61,19 +59,53 @@ def test_the_reach_uses_no_error_that_is_not_known_yet() -> None:
         assert (ranges(other, 5)[:, known + 1 :] != whole[:, known + 1 :]).any()
 
 
+@given(
+    st.lists(st.sampled_from([0.0, 0.1, 1.0, 1.7, 5.0]), min_size=300, max_size=900),
+    st.integers(1, 9),
+)
+@settings(max_examples=60, deadline=None)
+def test_the_guarantee_holds_whatever_the_errors_are(errors: list[float], horizon: int) -> None:
+    """For the ranges as they were given and errors of at most 5, and a large rate."""
+    came, rate = np.array(errors), 0.5
+    reach = ranges(came, horizon, rate=rate)
+    given = slice(KNOWN + horizon - 1, len(came))
+    # At most the largest error and the steps before outcomes are known, and those still open.
+    most = 5 / rate + 2 * horizon
+    for level, row in zip(LEVELS, reach, strict=True):
+        surplus = float(((came > row)[given] - (1 - level)).sum())
+        assert surplus <= most
+        # A higher level can hold more than it promises, as it is never smaller than a lower one.
+        assert level > LEVELS[0] or surplus >= -most
+    assert (np.diff(reach[:, given], axis=0) >= 0).all()
+
+
+def test_errors_that_are_all_the_same_are_not_held_for_ever() -> None:
+    """The first case of the review: with errors of 0, a range that never falls holds them all."""
+    zeros = np.zeros(20_000)
+    held = (zeros <= ranges(zeros, 5))[:, 1000:].mean(axis=1)
+    np.testing.assert_allclose(held[0], LEVELS[0], atol=0.005)
+    assert (held <= 0.96).all()
+
+
+def test_errors_that_grow_are_caught_up_with() -> None:
+    """The second case of the review. The ranges held nothing there."""
+    growing = np.linspace(1, 20, 40_000)
+    held = (growing <= ranges(growing, 1))[:, 1000:].mean(axis=1)
+    # The misses have to pay for the rise of 19.
+    np.testing.assert_allclose(held, np.array(LEVELS) - 19 / RATE / 40_000, atol=0.005)
+
+
 def test_ranges_hold_what_they_promise() -> None:
     """Also with heavy tails, and also after the world has changed."""
     random = np.random.default_rng(3)
     errors = np.abs(random.standard_t(3, 20_000))
-    errors[10_000:] *= np.exp(np.linspace(0, 10, 10_000))
-    reach = ranges(errors, 1)
+    errors[10_000:] *= np.linspace(1, 5, 10_000)
     judged = slice(1000, None)
-    held = (errors <= reach)[:, judged].mean(axis=1)
-    np.testing.assert_allclose(held, LEVELS, atol=0.005)
-    assert (np.diff(reach[:, judged], axis=0) >= 0).all()
-    # Without the adaptation the ranges stay behind the growing errors.
+    held = (errors <= ranges(errors, 1))[:, judged].mean(axis=1)
+    np.testing.assert_allclose(held, LEVELS, atol=0.04)
+    # Without the steps the ranges stay as they were at the start.
     still = (errors <= ranges(errors, 1, rate=0))[:, judged].mean(axis=1)
-    assert (still[1:] < np.array(LEVELS[1:]) - 0.01).all()
+    assert (still < held - 0.02).all()
 
 
 def plain_chance(scores: Floats, rose: Floats, t: int) -> tuple[float, int]:
@@ -122,11 +154,19 @@ def test_scores_without_meaning_rarely_give_an_opinion() -> None:
     assert 0.05 < np.mean(sure) < 0.15
 
 
+def test_the_threshold_is_no_error_rate_if_outcomes_depend_on_each_other() -> None:
+    """The limit that the review found: eight blocks of 50 equal signs, and any split but 4 to 4."""
+    spoken = []
+    for signs in product((0.0, 1.0), repeat=8):
+        rose = np.append(np.repeat(signs, 50), np.nan)
+        _, low, high = chance_of_a_rise(np.ones(401), rose, 0.9)
+        spoken.append(low[-1] > 0.5 or high[-1] < 0.5)
+    assert np.mean(spoken) == pytest.approx(1 - math.comb(8, 4) / 2**8)
+
+
 def test_impossible_settings_are_refused() -> None:
     values = np.ones(10)
-    with pytest.raises(ValueError, match="level"):
-        adaptive_reach(values, 1.0, 1)
     with pytest.raises(ValueError, match="horizon"):
-        adaptive_reach(values, 0.9, 0)
+        ranges(values, 0)
     with pytest.raises(ValueError, match="neighbour"):
         chance_of_a_rise(values, values, 0.9, neighbours=0)

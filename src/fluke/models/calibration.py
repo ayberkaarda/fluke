@@ -11,59 +11,57 @@ LEVELS: Final = (0.5, 0.8, 0.9, 0.95)
 """How much each range is meant to hold."""
 KNOWN: Final = 100
 """Errors that must be known before there is a range or a chance."""
-MEMORY: Final = 500
-"""The last errors that a range is made of."""
 TIE: Final = 1e-9
 """Rounding must not decide which error is the right one."""
-RATE: Final = 0.01
-"""How fast a range answers to misses."""
+RATE: Final = 0.02
+"""How far one miss moves a reach, in the unit of the errors."""
 NEIGHBOURS: Final = 400
 """Earlier forecasts like the present one, whose outcomes tell the chance of a rise."""
 
 
-def adaptive_reach(errors: Floats, level: float, horizon: int, *, rate: float = RATE) -> Floats:
-    """How large an error has to be allowed at each bar, so that `level` of them are held.
+def ranges(errors: Floats, horizon: int, *, rate: float = RATE) -> Floats:
+    """How large an error is allowed at each bar, one row for each of the levels.
 
-    `errors[t]` is known at the close of bar t + horizon, and NaN where there was no forecast. A
-    rate of 0 turns the adaptation off.
+    `errors[t]` is known at the close of bar t + horizon, and NaN where there was no forecast. Each
+    reach begins with a quantile of the first known errors. After each outcome it grows by `rate`
+    times the promised level if the error was larger, and shrinks by `rate` times the rest if not.
+    A higher level never has a smaller reach. A reach below 0 is a range that holds nothing.
     """
-    if not 0 < level < 1 or horizon < 1:
-        raise ValueError("A range needs a level between 0 and 1 and a horizon of at least 1 bar")
-    return _adaptive_reach(errors, level, horizon, rate, KNOWN, MEMORY)
+    if horizon < 1 or rate < 0:
+        raise ValueError("A range needs a horizon of at least 1 bar and a rate of at least 0")
+    return _ranges(errors, np.array(LEVELS), horizon, rate, KNOWN)
 
 
 @kernel
-def _adaptive_reach(
-    errors: Floats, level: float, horizon: int, rate: float, known: int, memory: int
-) -> Floats:
-    """Conformal quantiles with the adaptation of Gibbs and Candes (2021)."""
-    n = len(errors)
-    reach = np.full(n, np.nan)
-    last = np.empty(memory)
-    count = 0
-    miss = 1 - level  # The share of misses that is asked for now.
+def _ranges(errors: Floats, levels: Floats, horizon: int, rate: float, known: int) -> Floats:
+    """Quantile tracking of Angelopoulos, Candes and Tibshirani (2023), with delayed outcomes."""
+    n, count = len(errors), 0
+    reach = np.full((len(levels), n), np.nan)
+    first = np.empty(known)
+    wanted = np.zeros(len(levels))
     for t in range(horizon, n):
         new = t - horizon  # The outcome of this forecast has just become known.
-        if not np.isnan(errors[new]):
-            if not np.isnan(reach[new]):
-                missed = 1.0 if errors[new] > reach[new] else 0.0
-                miss += rate * (1 - level - missed)
-            last[count % memory] = errors[new]
-            count += 1
-        if count < known or np.isnan(errors[new]):
+        if np.isnan(errors[new]):
             continue
-        have = np.sort(last[: min(count, memory)])
-        # The +1 is the present forecast itself, which is one more of the same kind.
-        place = int(np.ceil((len(have) + 1) * (1 - miss) - TIE))
-        reach[t] = have[min(max(place, 1), len(have)) - 1]
+        if count < known:
+            first[count] = errors[new]
+            count += 1
+            if count == known:
+                first.sort()
+                for i in range(len(levels)):
+                    # The +1 is the next error itself, which is one more of the same kind.
+                    place = int(np.ceil((known + 1) * levels[i] - TIE))
+                    wanted[i] = first[min(place, known) - 1]
+        for i in range(len(levels)):
+            # What counts is the range that was given, and not the one that was wanted.
+            if not np.isnan(reach[i, new]):
+                missed = 1.0 if errors[new] > reach[i, new] else 0.0
+                wanted[i] += rate * (missed - (1 - levels[i]))
+        if count == known:
+            reach[0, t] = wanted[0]
+            for i in range(1, len(levels)):
+                reach[i, t] = max(wanted[i], reach[i - 1, t])
     return reach
-
-
-def ranges(errors: Floats, horizon: int, *, rate: float = RATE) -> Floats:
-    """The reach for each of the levels, one row each. A higher level never has a smaller range."""
-    rows = [adaptive_reach(errors, level, horizon, rate=rate) for level in LEVELS]
-    result: Floats = np.maximum.accumulate(np.stack(rows), axis=0)
-    return result
 
 
 def normal_reach(level: float) -> float:
