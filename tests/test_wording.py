@@ -16,9 +16,9 @@ NAMES_THE_WORDS = {"0004-no-recommendations.md"}
 
 
 def texts() -> list[Path]:
-    folders = ("src", "docs", "studies", "lab/src")
+    folders = ("src", "docs", "studies", "scripts", "lab/src", "lab/public")
     found = [file for folder in folders for file in (ROOT / folder).rglob("*")]
-    found += [ROOT / "README.md", ROOT / "lab/index.html"]
+    found += [ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "lab/index.html"]
     kinds = {".py", ".md", ".ts", ".tsx", ".json", ".toml", ".html"}
     return [
         file
