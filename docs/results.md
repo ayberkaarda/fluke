@@ -1,6 +1,22 @@
 # Results
 
-Measured values next to the targets of the plan. So far there are three.
+Every target of the plan with what was measured, misses included.
+
+| Area | Target | Measured | |
+|---|---|---|---|
+| Wrong verdicts without any signal, 10 trials | at most 5 %, interval stated | **2.1 %** (2.0 to 2.3) | [reached](#how-often-the-verdict-is-wrong) |
+| The same with 100 trials | at most 5 % | **1.4 %** (1.2 to 1.5) | reached |
+| The same with 1,000 trials | at most 5 % | **0.7 %** (0.6 to 0.8) | reached |
+| The reality check alone, 10 trials | not a target of the plan | 5.0 % (4.7 to 5.3) | **above 5 % is not excluded** |
+| Real edges that are found | published for each strength and length, no target | 14.3 % for a Sharpe ratio of 1 and 93.9 % for 2, with 2,500 returns and 10 trials | [published](#how-often-a-real-edge-is-found) |
+| Leaking strategies that the detector finds | 12 of 12 | **21 of 21** of its own, 60 of 62 of another author | [reached](#look-ahead-detector), with two known gaps |
+| Clean strategies with an alarm | 0 of 12 | **0 of 20** of its own, 0 of 59 of another author | reached |
+| 90 % intervals of the models | hold 88 to 92 %; published for each regime | not measured yet | open |
+| 10,000 variants over 50,000 bars, 12 threads | at most 10 s | **3.4 s** (2.6 to 4.8) | [reached](#speed-of-the-engine) |
+| Race of 1,000 strategies in the browser | 60 pictures per second on a mid-range laptop | not measured yet | open |
+| First load of the lab | at most 250 KB compressed | not measured yet | open |
+
+Then there is a study [on real returns](#well-known-rules-on-real-returns). It has no target.
 
 ## Speed of the engine
 
