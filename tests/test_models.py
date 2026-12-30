@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import lightgbm as lgb
 import numpy as np
 import pytest
 
@@ -363,6 +364,26 @@ def test_the_trees_are_counted_by_the_loss_of_what_is_used() -> None:
     # By hand: the forecasts 0.01 and 0.04.
     expected = (np.log(0.01) + 0.001 + np.log(0.04) + 1) / 2
     assert used(rows, second) == pytest.approx(expected)
+
+
+def test_the_trees_are_counted_on_later_bars_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The case of the review. The first column is the number of the bar, so that rows are known."""
+    rows, whole = [], lgb.Dataset
+
+    def seen(data: Floats, *rest: object, **more: object) -> object:
+        rows.append(data[:, 0].astype(int))
+        return whole(data, *rest, **more)
+
+    monkeypatch.setattr(lgb, "Dataset", seen)
+    past = np.column_stack([np.arange(1000.0), np.random.default_rng(13).standard_normal(1000)])
+    labels = (past[:, 1] > 0).astype(np.float64)
+    score = learners.likelihood(labels)
+    learners.boosted("binary", past, labels, past[:1], horizon=5, embargo=7, score=score)
+    learned, tested = rows[0:10:2], rows[1:10:2]
+    assert np.concatenate(tested).tolist() == list(range(500, 1000))
+    for before, after in zip(learned, tested, strict=True):
+        # The last label ends 7 bars before the first tested one.
+        assert before.max() + 5 + 7 == after.min()
 
 
 def test_the_number_of_trees_follows_the_score() -> None:
