@@ -89,7 +89,7 @@ They show that the known gaps are closed, and nothing about unknown ones. The fi
 
 ### Second blind test
 
-Another author wrote 133 new strategies after the changes: 62 with ordinary leaks, 10 with deliberately hidden ones, 59 clean and 2 that were set aside. They were frozen with the expected answers before the first run of `fluke check`, and met the detector as it was at commit `7e9a505`. **The detector was not changed because of the result**, and the rules by which it decides are the same today.
+Another author wrote 133 new strategies after the changes: 62 with ordinary leaks, 10 with deliberately hidden ones, 59 clean and 2 that were set aside. They were frozen with the expected answers before the first run of `fluke check`, and met the detector as it was at commit `7e9a505`. **The detector was not changed because of the result**, and the rates hold for the present one: after the later changes to the code around it, the same 133 strategies gave the same exit code and the same output, 133 of 133.
 
 | Commit `7e9a505` | `fluke check` without a market | 95 % interval (exact) | At least one of 7 runs |
 |---|---|---|---|
