@@ -7,7 +7,10 @@
  * - a try is counted in the study before its result is computed;
  * - there is no verdict without costs, or without a look-ahead check of the same rules in the same
  *   market. `Verdict` is then a `NoVerdict` with the reason, and has no conclusion to show;
- * - new data are opened by `audit` or `race` only, and the study remembers each opening.
+ * - new data are opened by `audit` or `race` only, and each opening is remembered;
+ * - tries and openings belong to the bars, for as long as the page is open. What one study did to
+ *   them counts in every other study that looks at the same bars, also if they come from another file
+ *   or from a market of another length.
  *
  * All texts are codes. The page translates them.
  */
@@ -166,12 +169,13 @@ export interface RaceRequest {
   readonly month: number;
 }
 
-/** All rules over old and new data at once. The new data count as opened from then on, so give the
- * race a study of its own. */
+/** All rules over old and new data at once. All of them count as tries in these bars, and the new
+ * data as opened, for every study. So a market that had its race gets no verdict against luck any
+ * more: take another seed for that. */
 export interface RaceResult {
   readonly rules: number;
   readonly old: RacePart;
-  /** The capital starts again at 1. */
+  /** The capital starts again at 1. A rule that lost everything in the old data stays there. */
   readonly fresh: RacePart;
   /** The rule with the largest capital at the end of the old data. */
   readonly winner: number;
@@ -293,7 +297,8 @@ export interface AuditCurves {
   readonly known: Path;
   /** With costs. Null if the rule looks ahead: audit the same rule without `peek`. */
   readonly paid: Path | null;
-  /** In the new data, with costs, starting again at 1. Null if they were not opened. */
+  /** In the new data, with costs, starting again at 1. A rule that lost everything before stays
+   * there, and `metrics.ruined` is true. Null if they were not opened. */
   readonly fresh: Path | null;
 }
 
@@ -316,7 +321,7 @@ export interface Judgement {
   readonly steps: readonly Step[];
   readonly returns: number;
   readonly costs: Costs;
-  /** All different tries of the study. */
+  /** All different tries that count: `LedgerCount.trials`. */
   readonly trials: number;
   /** How many independent ones they are worth. */
   readonly effectiveTrials: number;
@@ -376,9 +381,9 @@ export interface Estimate {
 export interface FinalOpening {
   /** Milliseconds since 1970. */
   readonly opened: number;
-  /** How many times the study had opened new data before. */
+  /** How many times new data had been opened before, by the study or in the same bars. */
   readonly earlier: number;
-  /** Share of these bars that the study had used before. */
+  /** Share of these bars that any study had used before. */
   readonly known: number;
   /** False if more than 1 of 100 were known. Mark this as "opened before". */
   readonly isNew: boolean;
@@ -391,10 +396,12 @@ export interface FinalOpening {
 export type StudyId = string & { readonly brand: "study" };
 
 export interface LedgerCount {
-  /** Different tries of the study in all markets. A setting that was seen before is not new. */
+  /** Different tries of the study in all markets, and those of other studies in the bars of this
+   * one. A setting that was seen before is not new. */
   readonly trials: number;
-  /** In the market of the request. */
+  /** Those in the bars of this market, by any study. */
   readonly inMarket: number;
+  /** By the study, or in the bars of this market. */
   readonly finalOpenings: number;
 }
 
@@ -502,7 +509,7 @@ export interface Coverage {
 export type Stage = "counted" | "markets" | "rules" | "look-ahead" | "tests" | "luck" | "reading";
 
 export interface Progress {
-  /** "counted" comes before any result of the new tries, and `done` is then the count of the study. */
+  /** "counted" comes before any result of the new tries, and `done` is then `LedgerCount.trials`. */
   readonly stage: Stage;
   readonly done: number;
   readonly total: number;
@@ -534,7 +541,7 @@ export interface Engine {
   lookAhead(request: LookAheadRequest, options?: Options): Promise<LookAheadReport>;
   audit(request: AuditRequest, options?: Options): Promise<AuditResult>;
   forecast(): Promise<ForecastResult>;
-  /** Free the memory of a market. Its tries stay counted. */
+  /** Free the memory of a market. Its tries stay counted, and its new data stay opened. */
   forget(market: MarketId): Promise<void>;
   /** Stop the worker. Everything still running is rejected with "closed". */
   close(): void;

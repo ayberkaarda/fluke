@@ -6,10 +6,11 @@ import { capitalOf, finalCapital, measured, ratesOf } from "./engine.ts";
 import { costsKey } from "./ledger.ts";
 import { closesOf, permuted } from "./market.ts";
 import type { Pulse } from "./pulse.ts";
-import { type Signals, ruleKey, signalsOf } from "./rules.ts";
+import { ruleKey, signalsOf } from "./rules.ts";
 
-/** Markets with signals of their own begin here, far from the seeds that somebody types in. */
-const FIRST_SEED = 2 ** 40;
+/** Added to the number of a market, these make a seed of more than 64 bits. No world of the user has
+ * one, so nobody sees the new data of a market here. */
+const APART = [0, 1];
 const KEPT_BYTES = 64_000_000;
 const POINTS = 64;
 
@@ -38,7 +39,7 @@ export class Luck {
   #make(w: number): Float64Array {
     if (this.#world) {
       const { weather, searchReturns, finalReturns, volatility = 0.01 } = this.#world;
-      return closesOf({ weather, searchReturns, finalReturns, volatility, seed: FIRST_SEED + w }).close;
+      return closesOf({ weather, searchReturns, finalReturns, volatility, seed: 0 }, [w, ...APART]).close;
     }
     // The changes of the old and of the new data stay where they are, so the old part of these
     // markets says nothing about the new prices.
@@ -46,7 +47,7 @@ export class Luck {
     const known = search.close.length;
     const old = permuted(search.close, w);
     if (newReturns(this.#prices) === 0) return old;
-    const fresh = permuted(whole.close.slice(known - 1), FIRST_SEED + w);
+    const fresh = permuted(whole.close.slice(known - 1), w, ...APART);
     const close = new Float64Array(whole.close.length);
     close.set(old);
     for (let t = 1; t < fresh.length; t++) close[known - 1 + t] = (old[known - 1]! * fresh[t]!) / fresh[0]!;
@@ -58,7 +59,6 @@ export class Luck {
   ): Promise<LuckResult> {
     const known = this.#prices.search.close.length;
     const from = period === "search" ? 0 : known - 1;
-    const to = period === "search" ? known - 1 : this.#prices.whole.close.length - 1;
     const name = `${period} ${costsKey(costs)} `;
     const signals = rules.map(signalsOf);
     const reached = rules.map((rule) => this.#reached.get(name + ruleKey(rule)) ?? new Float64Array(worlds).fill(NaN));
@@ -68,7 +68,7 @@ export class Luck {
       longer.set(row);
       return longer;
     });
-    const at = gridOf(to - from);
+    const at = gridOf((period === "search" ? known : this.#prices.whole.close.length) - 1 - from);
     const best = new Float64Array(worlds);
     const paths = new Float64Array(worlds * at.length);
     let told = 0;
@@ -81,11 +81,11 @@ export class Luck {
       let top = 0;
       for (let r = 0; r < rules.length; r++) {
         const row = wide[r]!;
-        if (Number.isNaN(row[w])) row[w] = finalCapital(signals[r]!(close), returns, rates, from, to);
+        if (Number.isNaN(row[w])) row[w] = finalCapital(signals[r]!(close), returns, rates, from);
         if (row[w]! > wide[top]![w]!) top = r;
       }
       best[w] = wide[top]![w]! - 1;
-      const capital = pathOf(signals[top]!, close, returns, rates, from, to);
+      const capital = capitalOf(measured(signals[top]!(close), returns, rates, 1, from).net);
       at.forEach((t, i) => (paths[w * at.length + i] = capital[t]!));
       await pulse.beat("luck", w + 1, worlds, () => {
         const values = best.slice(told, w + 1);
@@ -103,14 +103,6 @@ export class Luck {
       paths: Float32Array.from(paths.subarray(0, Math.min(worlds, LIMITS.luckPaths) * at.length)),
     };
   }
-}
-
-function pathOf(
-  signals: Signals, close: Float64Array, returns: Float64Array, rates: Float64Array, from: number, to: number,
-): Float64Array {
-  const row = signals(close);
-  const held = from > 0 ? row[from - 1]! : 0;
-  return capitalOf(measured(row.slice(from), returns.slice(from, to), rates.slice(from), 1, held).net);
 }
 
 /** At most 65 places from 0 to the end, with equal steps but for the last one. */
