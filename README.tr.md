@@ -371,7 +371,7 @@ Neyin ne zaman okunduğu [docs/data.md](docs/data.md) içinde yazar.
 
 ## Proje durumu
 
-Sürüm 0.1.0, henüz yayımlanmadı.
+Sürüm 1.0.0. Değişiklikler [CHANGELOG.md](CHANGELOG.md) dosyasında.
 
 | Aşama | Kapsam | Durum |
 |---|---|---|
@@ -382,7 +382,7 @@ Sürüm 0.1.0, henüz yayımlanmadı.
 | 4 | Modeller ve çalışmaları | Bitti |
 | 5 | Tarayıcı motoru | Bitti |
 | 6 | Laboratuvar | Bitti |
-| 7 | Gerçek getirilerle çalışma, raporlar, yayım | Sürüyor |
+| 7 | Gerçek getirilerle çalışma, raporlar, yayım | Bitti |
 
 ### Bilinen sınırlar
 

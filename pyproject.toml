@@ -1,6 +1,6 @@
 [project]
 name = "fluke"
-version = "0.1.0"
+version = "1.0.0"
 description = "A laboratory that tests whether a trading strategy is skill or luck"
 readme = "README.md"
 license = "Apache-2.0"

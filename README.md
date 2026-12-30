@@ -369,7 +369,7 @@ What was read and when is in [docs/data.md](docs/data.md).
 
 ## Project status
 
-Version 0.1.0, not released yet.
+Version 1.0.0. What changed is in [CHANGELOG.md](CHANGELOG.md).
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -380,7 +380,7 @@ Version 0.1.0, not released yet.
 | 4 | Models and their study | Done |
 | 5 | Engine for the browser | Done |
 | 6 | Lab | Done |
-| 7 | Study on real returns, reports, release | In work |
+| 7 | Study on real returns, reports, release | Done |
 
 ### Known limitations
 
