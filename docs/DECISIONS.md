@@ -46,3 +46,6 @@ Small choices that are cheap to reverse. Larger ones are in [docs/adr](adr).
 | 2026-12-30 | The commit in a result is the one of Fluke's own files, or none | An installed package does not know about the repository in which somebody happens to work |
 | 2026-12-30 | A release is a draft until a person publishes it, and the lab is not published without its forecast | Both would be seen by others at once |
 | 2026-12-30 | The lab gets its forecast from the published study by `python -m studies.lab_forecast` | Nothing is computed again, so the page and the study cannot say different things |
+| 2026-12-30 | `fluke study` runs the studies of the repository, which are not in the package | They need the tests and their designs, and a result belongs to a commit |
+| 2026-12-30 | `fluke race` has a ledger of its own that is thrown away | A coin is no idea of the user, and 1,000 of them would only weaken a study |
+| 2026-12-30 | The study on real returns ends in one verdict for each period, on the best of all rules in all portfolios | Whoever tries everything keeps the best, so this is the one to judge |

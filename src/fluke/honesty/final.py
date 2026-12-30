@@ -4,6 +4,7 @@ A strategy never sees the whole final period. The opening is on the disk before 
 and then it is asked at every bar anew, with the bars up to this one. See docs/methods/verdict.md.
 """
 
+import hashlib
 from dataclasses import dataclass
 from typing import Final
 
@@ -63,7 +64,8 @@ def open_final_period(
     """Measure one variant after the first `known` bars, and note in the ledger that it was done.
 
     The variant was chosen without these bars, so this is no new trial. What it reached is noted
-    as well, and later verdicts of the study take it into account.
+    as well, and later verdicts of the study take it into account. If the program was stopped after
+    the opening, the same call finishes it under the same opening.
     """
     if type(ledger) is not Ledger:
         raise TypeError("There are no results without a ledger")
@@ -79,12 +81,14 @@ def open_final_period(
         raise StrategyError("A variant gives other signals if it is asked for alone")
     identity, trial = strategy_key(strategy), checksums(searched[None, :])[0]
     returns = bars.returns()
+    parts = (identity, before.fingerprint(), trial.hex(), str(variant), costs.model_dump_json())
     opening = ledger.open_final(
         market=market.name,
         market_key=bars.fingerprint(),
         strategy=strategy.name,
         variant=variant,
         marks=bars[known - 1 :].marks(),
+        plan=hashlib.sha256("\n".join(parts).encode()).hexdigest(),
     )
     # The signal of bar known - 1 is the first one that earns a final return, and the one of the
     # last bar earns nothing.

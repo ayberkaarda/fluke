@@ -377,6 +377,56 @@ def test_the_final_period_is_new_only_once(ledger: Ledger) -> None:
     assert len(Ledger(ledger.path).openings) == 3
 
 
+def test_a_stopped_evaluation_goes_on_under_its_opening(
+    ledger: Ledger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    whole = world(sharpe=3, bars=2001)
+    rule = Momentum((5, 20))
+
+    def judged(book: Ledger, costs: CostModel = LOW) -> Judgement:
+        return judgement(audit(start(whole, 1501), rule, costs, book, final=whole))
+
+    def stop(*_: object) -> Floats:
+        raise KeyboardInterrupt
+
+    undisturbed = judged(Ledger.new(tmp_path / "undisturbed.ledger"))
+    with monkeypatch.context() as patch:
+        patch.setattr("fluke.honesty.final.net_returns", stop)
+        with pytest.raises(KeyboardInterrupt):
+            judged(ledger)
+    assert len(ledger.openings) == 1
+    again = judged(Ledger(ledger.path))
+    assert values(again)[MethodName.NEW_DATA] == values(undisturbed)[MethodName.NEW_DATA] < 0.05
+    assert again.conclusion == undisturbed.conclusion
+    assert again.steps == undisturbed.steps
+    assert again.final_openings_before == 0
+    assert len(ledger.openings) == 1
+    # It came to an outcome now, so another call is another look.
+    judged(ledger)
+    assert len(ledger.openings) == 2
+
+
+def test_only_the_same_evaluation_goes_on(ledger: Ledger, monkeypatch: pytest.MonkeyPatch) -> None:
+    whole = world(sharpe=3, bars=2001)
+    known = start(whole, 1501)
+
+    def stop(*_: object) -> Floats:
+        raise KeyboardInterrupt
+
+    def judged(rule: Momentum, costs: CostModel) -> Judgement:
+        return judgement(audit(known, rule, costs, ledger, final=whole))
+
+    with monkeypatch.context() as patch:
+        patch.setattr("fluke.honesty.final.net_returns", stop)
+        with pytest.raises(KeyboardInterrupt):
+            judged(Momentum((5,)), LOW)
+    dear = CostModel(fee=2 * LOW.fee + 0.0001, spread=LOW.spread, slippage=LOW.slippage)
+    for count, (rule, costs) in enumerate([(Momentum((6,)), LOW), (Momentum((5,)), dear)], 2):
+        found = judged(rule, costs)
+        assert len(ledger.openings) == count
+        assert values(found)[MethodName.NEW_DATA] == 1, "the bars are not new any more"
+
+
 def test_what_was_searched_is_not_new(ledger: Ledger) -> None:
     whole = world(sharpe=3, bars=2001)
     renamed = dataclasses.replace(whole, name="another name", bars=whole.bars[300:], truth=None)

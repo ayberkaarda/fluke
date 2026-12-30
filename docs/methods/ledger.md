@@ -60,7 +60,7 @@ The [statistics](statistics.md#reality-check) need the results to test all trial
 |---|---|
 | Crash before the entry is finished | SQLite takes the unfinished entry back at the next start. There was no result either |
 | Crash after the entry, before the result | the trials stay and count, each as one more chance to be lucky. Another run gives them their result and does not count them twice |
-| Crash while a final period is open | it counts as opened, and the variant has shown nothing |
+| Crash while a final period is open | it counts as opened, and the variant has shown nothing. If the same variant is asked again, with the same code, settings, signals, costs and bars, the evaluation is finished under the first opening. Nobody has seen a result by then, and the same one comes out. Anything else is another opening |
 | Two programs at once | one waits for the other, up to 30 seconds. After that there is an error, no entry and no result |
 | Crash while the ledger is started | an empty file stays, and the next `Ledger.new` uses it |
 | File missing, damaged, or an entry changed, removed or inserted, also while a program has it open | an error, and no results until it is solved. Put back a copy, or start a new study and say that the older trials were lost |

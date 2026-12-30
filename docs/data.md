@@ -23,6 +23,6 @@ Whoever downloads the files is deemed to accept a duty to compensate Binance for
 
 1. `fluke data` contacts only the host of the Kenneth French library, and only when the user asks for it.
 2. Downloads go to the data folder of the user, outside any repository.
-3. No raw price, no list of returns and no series that would allow to rebuild one is committed or published. Summary statistics, charts and figures are, with the name of the source.
+3. No raw price, no list of returns and no series that would allow to rebuild one is committed or published. Summary statistics, charts and figures are, with the name of the source. The [study on real returns](results.md#well-known-rules-on-real-returns) publishes ratios, p-values and counts.
 4. Any other prices can be used as a CSV file of the user, who is responsible for the right to use them. The file stays on that computer.
 5. Tests use files that were made up in the format of the source.
