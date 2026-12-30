@@ -114,13 +114,15 @@ export function drawPile(
     x.fillRect(at - 1.5, 26, 3, base - 26);
     ball(x, at, base + 1, small ? 9 : 12);
   }
-  // The words about the rest stand on top of the last columns.
+  // The words about the rest stand on top of the last columns, or at the left if the line of the rule
+  // would run through them.
+  const crossed = at !== null && at > w - 135;
   const top = dots.y.reduce((most, y, i) => ((dots.x[i] ?? 0) > w - 130 ? Math.max(most, y) : most), 0);
   words([
     dots.beyond > 0 && {
-      x: w,
-      anchor: 1,
-      y: Math.max(24, base - top - 34),
+      x: crossed ? 0 : w,
+      anchor: crossed ? 0 : 1,
+      y: crossed ? 24 : Math.max(24, base - top - 34),
       text: text.beyond(dots.beyond, text.pct(high)),
     },
     at !== null && { x: at, anchor: 0.5, y: 4, text: text.rule, look: "mark" },

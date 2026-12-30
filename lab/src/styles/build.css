@@ -200,7 +200,7 @@
     }
 
     .lesson p + p {
-      margin-top: 8px;
+      margin-block: 8px 12px;
     }
 
     .pileh {
