@@ -3,4 +3,10 @@
 @import "./styles/controls.css";
 @import "./styles/frame.css";
 @import "./styles/charts.css";
-@import "./styles/pages.css";
+@import "./styles/rule.css";
+@import "./styles/race.css";
+@import "./styles/build.css";
+@import "./styles/guess.css";
+@import "./styles/forecast.css";
+@import "./styles/prices.css";
+@import "./styles/states.css";
