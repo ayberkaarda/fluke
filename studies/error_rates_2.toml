@@ -29,7 +29,9 @@
 #   6. If a target is missed, that is published. The rules are not changed to reach it.
 #
 # Seeds: every run gets its own from (base, cell, run). While the program was written, only the
-# development base was used. Before that, pilot runs of the methods with seeds of their own (77,
+# development base was used, and the bases 5 and 7 for a few runs and for the tests. A look at 16
+# runs of [whole] with base 5 led to one choice: the spread of the trials of other rules is not
+# taken for luck, only their number counts. Before that, pilot runs of the methods with seeds of their own (77,
 # 78 and 79) decided between two ways to resample and set the length of the groups to twice the
 # estimated block length.
 
