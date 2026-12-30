@@ -1,7 +1,11 @@
+import re
+from pathlib import Path
+
 import pytest
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from fluke import __version__
+from fluke.bench import EngineSpeed
 from fluke.cli import app
 
 
@@ -15,3 +19,73 @@ def test_version() -> None:
 def test_help_says_what_it_is_not(arguments: list[str]) -> None:
     result = CliRunner().invoke(app, arguments)
     assert "not investment advice" in " ".join(result.output.split())
+
+
+def run(*arguments: str) -> Result:
+    return CliRunner().invoke(app, list(arguments))
+
+
+def test_makes_keeps_and_shows_a_synthetic_market(tmp_path: Path) -> None:
+    made = run(
+        "data",
+        "synthetic",
+        "--weather",
+        "clusters",
+        "--signal",
+        "momentum",
+        "--folder",
+        str(tmp_path),
+    )
+    assert made.exit_code == 0, made.output
+    shown = run("data", "show", str(tmp_path / "synthetic-clusters-0.parquet"))
+    assert shown.output == "synthetic-clusters-0: 2520 bars from 2000-01-03 to 2009-08-28\n"
+
+
+def test_checks_a_file_of_the_user_and_prints_no_price(tmp_path: Path) -> None:
+    file = tmp_path / "mine.csv"
+    file.write_text("date,close\n2024-01-01,777\n2024-01-02,778\n2024-01-06,779\n")
+    result = run("data", "csv", str(file), "--folder", str(tmp_path / "kept"))
+    assert result.exit_code == 0, result.output
+    assert "missing-bars: 1" in result.output
+    assert not any(price in result.output.split("kept as")[0] for price in ("777", "778", "779"))
+    assert (tmp_path / "kept/mine.parquet").exists()
+
+
+def test_errors_are_one_message_and_no_traceback(tmp_path: Path) -> None:
+    file = tmp_path / "bad.csv"
+    file.write_text("date,close\n2024-01-01,x\n")
+    for arguments, message in (
+        (("csv", str(file), "--folder", str(tmp_path)), "line 2: the close 'x' is not a number"),
+        (("synthetic", "--weather", "clusters", "--bars", "1"), "bars: Input should be"),
+        (("synthetic", "--weather", "regimes", "--signal", "hidden", "--sharpe", "99"), "sharpe:"),
+        (("french", "--accept-terms", "--industries", "11"), "There are files with 5, 10"),
+        (("show", str(file)), "is not a Parquet file"),
+    ):
+        result = run("data", *arguments)
+        assert result.exit_code == 1, result.output
+        assert message in result.output
+        assert "Traceback" not in result.output
+
+
+def test_downloads_nothing_before_the_terms_are_accepted() -> None:
+    result = run("data", "french")
+    assert result.exit_code == 2
+    assert "data_library.html" in result.output
+
+
+def test_bench_prints_its_times_and_where_they_come_from() -> None:
+    result = run("bench", "--variants", "20", "--bars", "500", "--threads", "2", "--repeats", "2")
+    assert result.exit_code == 0, result.output
+    speed = EngineSpeed.model_validate_json(result.output)
+    assert (speed.variants, speed.bars, speed.threads) == (20, 500, 2)
+    assert len(speed.engine_seconds) == len(speed.rule_seconds) == 2
+    assert speed.origin.packages["numba"] == "0.68.1"
+
+
+@pytest.mark.parametrize(
+    "command", ["", "data", "data french", "data csv", "data synthetic", "data show", "bench"]
+)
+def test_no_help_recommends_anything(command: str) -> None:
+    result = run(*command.split(), "--help")
+    assert result.exit_code == 0
+    assert not re.search(r"\b(buy|sell now|profitable|safe)\b", result.output, re.IGNORECASE)
