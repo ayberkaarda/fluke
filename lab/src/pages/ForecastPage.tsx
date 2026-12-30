@@ -3,6 +3,7 @@ import { Chart } from "../charts/Chart.tsx";
 import { drawKept, drawSilence, drawWeeks, isOutside, mainRange, wasRight } from "../charts/forecast.ts";
 import type { Stage } from "../charts/stage.ts";
 import type { Coverage, ForecastData, ForecastPeriod } from "../engine/api.ts";
+import { keptOf, silenceOf, wayOf } from "../lab/cast.ts";
 import { useAsk, usePage, useWords, type Words } from "../lab/context.tsx";
 import { whole } from "../lab/route.ts";
 import { Title } from "../parts/Frame.tsx";
@@ -13,7 +14,8 @@ export function ForecastPage({ query }: { readonly query: Readonly<Record<string
   const asked = useAsk("forecast", (lab) => lab.keep("forecast", (engine) => engine.forecast()));
   if (asked.error !== null) return <Failure error={asked.error} step={null} tries={null} />;
   if (asked.value === null) return <Loading slow={asked.slow} />;
-  if (asked.value.kind !== "forecast")
+  // Every sentence of this place is about weeks, so a file about days would be told wrongly.
+  if (asked.value.kind !== "forecast" || asked.value.data.unit !== "week")
     return (
       <StateView title={t("cast.missing")} acts={null}>
         <p>{t(asked.value.kind === "missing" ? "cast.missingText" : "cast.unreadable")}</p>
@@ -44,12 +46,13 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
   const total = rows[rows.length - 1];
   const opinions = periods.filter((one) => one.opinion !== "none");
   const right = opinions.filter((one) => wasRight(one) === true).length;
-  const forced = data.abstention.find((one) => one.answered === data.alwaysUp.answered);
-  const silent = data.abstention.filter((one) => one !== forced);
-  const helps =
-    forced !== undefined &&
-    silent.length > 0 &&
-    silent.every((one) => one.right / one.answered > forced.right / forced.answered);
+  const weeksInAll = data.alwaysUp.answered;
+  const forced = data.abstention.find((one) => one.answered === weeksInAll);
+  const spoken = data.opinions;
+  const kept = total === undefined ? null : keptOf(total);
+  const way = wayOf(spoken, weeksInAll);
+  const silent = forced === undefined ? "unclear" : silenceOf(spoken, forced);
+  const apart = rows.filter((row) => row.regime !== "all" && !["in", null].includes(keptOf(row)));
 
   const weeks = useCallback(
     (stage: Stage) => {
@@ -84,6 +87,8 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
     [data, part, t],
   );
   const share = (row: Coverage | undefined) => (row === undefined ? "\u2013" : part(row.kept / row.periods));
+  const named = (row: Coverage) =>
+    t("cast.apartItem", { name: t(`cast.${row.regime}`).toLocaleLowerCase(words.locale), p: share(row) });
   const outOf = (k: number, n: number) => t("cast.kept", { k: num(k), n: num(n) });
 
   return (
@@ -91,7 +96,10 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
       <div className="sun">
         <section className="wrap stage">
           <div className="say">
-            <Title className="lines">{t("cast.title")}</Title>
+            <Title>
+              {t(`cast.far.${kept ?? "unknown"}`)} <br />
+              {t(`cast.way.${way}`)}
+            </Title>
             <p className="cap">{t("cast.legend")}</p>
             <label className="week">
               <span>
@@ -152,11 +160,11 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
             </div>
             <div>
               <dt>{t("cast.fact2")}</dt>
-              <dd>{outOf(opinions.length, periods.length)}</dd>
+              <dd>{outOf(spoken.answered, weeksInAll)}</dd>
             </div>
             <div>
-              <dt>{t("cast.fact3")}</dt>
-              <dd>{outOf(right, opinions.length)}</dd>
+              <dt>{t(way === "none" ? "cast.fact3.none" : way === "no" ? "cast.fact3.no" : "cast.fact3")}</dt>
+              <dd>{outOf(spoken.right, spoken.answered)}</dd>
             </div>
           </dl>
         </div>
@@ -166,7 +174,9 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
           <section>
             <h2>{t("cast.does")}</h2>
             <p>
-              {total !== undefined && t(overall(total))} {t("cast.goal")}
+              {t(`cast.all.${kept ?? "unknown"}`)}{" "}
+              {apart.length > 0 && `${t("cast.apart", { list: apart.map(named).join(", ") })} `}
+              {t("cast.goal")}
             </p>
             <Chart
               draw={keptChart}
@@ -198,13 +208,17 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
             </div>
           </section>
           <section>
-            <h2>{t(helps ? "cast.silence" : "cast.silenceNot")}</h2>
-            {forced !== undefined && (
-              <p>
-                {t("cast.forced", { k: num(forced.right), n: num(forced.answered), u: num(data.alwaysUp.right) })}{" "}
-                {helps && t("cast.better")}
-              </p>
-            )}
+            <h2>{t(`cast.silence.${silent}`)}</h2>
+            <p>
+              {spoken.answered > 0 && t("cast.spoken", { k: num(spoken.right), n: num(spoken.answered) })}{" "}
+              {forced !== undefined &&
+                t("cast.forced", {
+                  k: num(forced.right),
+                  n: num(forced.answered),
+                  u: num(data.alwaysUp.right),
+                  m: num(weeksInAll),
+                })}
+            </p>
             <Chart
               draw={silence}
               className="pile"
@@ -216,19 +230,15 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
                   .join(", "),
               })}
             />
-            <p className="fine">{t("cast.source", { commit: data.commit, seed: String(data.seed) })}</p>
+            <p className="fine">
+              {t("cast.learned", { n: num(data.learned), m: num(weeksInAll) })}{" "}
+              {t("cast.source", { commit: data.commit, seed: String(data.seed) })}
+            </p>
           </section>
         </div>
       </div>
     </div>
   );
-}
-
-/** The sentence follows the measured share, whatever it is. */
-function overall({ kept, periods }: Coverage) {
-  const share = kept / periods;
-  if (share < 0.88) return "cast.allUnder" as const;
-  return share > 0.92 ? ("cast.allOver" as const) : ("cast.allIn" as const);
 }
 
 function Far({ period }: { readonly period: ForecastPeriod }) {
