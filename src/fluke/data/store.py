@@ -1,6 +1,8 @@
 """Keeps markets as Parquet files on this computer."""
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Final
 
@@ -40,7 +42,10 @@ def save(market: Market, path: Path) -> None:
     if truth is not None:
         facts["truth"] = json.dumps({"description": truth.description, "sharpe": truth.sharpe})
     path.parent.mkdir(parents=True, exist_ok=True)
-    unfinished = path.with_suffix(".unfinished")
+    # A new name, so that nothing that lies there already is followed or overwritten.
+    handle, name = tempfile.mkstemp(suffix=".unfinished", dir=path.parent)
+    os.close(handle)
+    unfinished = Path(name)
     try:
         pq.write_table(pa.table(columns).replace_schema_metadata(facts), unfinished)
         unfinished.replace(path)
@@ -72,4 +77,6 @@ def load(path: Path) -> Market:
 
 
 def _in_repository(path: Path) -> bool:
-    return any((folder / ".git").exists() for folder in path.resolve().parents)
+    """Whether the file or, if there is a link in its place, what it points to is in one."""
+    places = (path.parent.resolve() / path.name, path.resolve())
+    return any((folder / ".git").exists() for place in places for folder in place.parents)
