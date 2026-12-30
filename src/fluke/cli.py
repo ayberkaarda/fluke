@@ -15,7 +15,10 @@ from fluke.data.bars import FindingKind, Market
 from fluke.data.checks import moment
 from fluke.data.synthetic import PlantedSignal, SignalKind, Weather, World
 from fluke.data.synthetic import market as make_market
+from fluke.engine import CostModel
 from fluke.honesty.leakage import LeakReport, Outcome, look_for_leaks
+from fluke.honesty.ledger import Ledger
+from fluke.honesty.verdict import Estimate, NoVerdict, Verdict, audit
 from fluke.strategies.user import load_strategy
 
 SHOWN: Final = 10
@@ -210,6 +213,80 @@ def _show_report(market: str, report: LeakReport) -> None:
             )
     if report.changes == 0:
         typer.echo("  The signal never changes in this market, so the check says little")
+
+
+@app.command("run")
+def run(
+    file: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
+    market: Annotated[
+        Path, typer.Option(exists=True, dir_okay=False, help="Prices that `fluke data` kept.")
+    ],
+    ledger: Annotated[
+        Path, typer.Option(dir_okay=False, help="The ledger of the study. Made if it is missing.")
+    ],
+    fee: Annotated[float, typer.Option(help="Part of the traded amount, for example 0.001.")],
+    spread: Annotated[float, typer.Option(help="Between bid and ask, as such a part.")],
+    slippage: Annotated[float, typer.Option(help="Multiple of the usual size of a move.")],
+    final: Annotated[
+        Path | None,
+        typer.Option(
+            exists=True, dir_okay=False, help="The same prices with later bars, for the end."
+        ),
+    ] = None,
+    seed: Annotated[int, typer.Option(min=0)] = 0,
+    json: Annotated[bool, typer.Option("--json", help="Print everything as JSON.")] = False,
+) -> None:
+    """Test all variants of your strategy and judge the best one: luck, or more than that?
+
+    This RUNS THE PYTHON FILE WITH ALL YOUR RIGHTS. There is no sandbox. See `fluke check` for
+    what the file has to define.
+
+    Use the same ledger for everything you try for the same question. The final prices are opened
+    only if a verdict is possible, and they are new only once. This is not investment advice.
+    """
+    try:
+        costs = CostModel(fee=fee, spread=spread, slippage=slippage)
+        prices = store.load(market)
+        later = None if final is None else store.load(final)
+        study = Ledger(ledger) if ledger.exists() else Ledger.new(ledger)
+        verdict = audit(prices, load_strategy(file), costs, study, final=later, seed=seed)
+    except ValidationError as error:
+        problem = error.errors()[0]
+        name = ".".join(map(str, problem["loc"]))
+        raise _fail(ValueError(f"{name}: {problem['msg']}")) from error
+    except ValueError as error:
+        raise _fail(error) from error
+    typer.echo(verdict.model_dump_json(indent=2) if json else _told(verdict))
+
+
+def _told(verdict: Verdict) -> str:
+    def number(estimate: Estimate | None) -> str:
+        if estimate is None:
+            return "unknown"
+        return f"{estimate.value:.2f} ({estimate.low:.2f} to {estimate.high:.2f})"
+
+    if isinstance(verdict, NoVerdict):
+        lines = [f"No verdict: {verdict.reason}", f"  {verdict.detail}"]
+    else:
+        lines = [
+            f"Verdict: {verdict.conclusion}",
+            f"  variant {verdict.variant} of {verdict.strategy}, {verdict.returns} returns, "
+            f"{verdict.trials} trials in the study",
+        ]
+    if verdict.steps:
+        lines.append("Annual Sharpe ratio, with an interval of 90 % that ignores the selection:")
+    for step in verdict.steps:
+        lines.append(f"  {step.name}: {number(step.before)} -> {number(step.after)}")
+        lines.append(f"    {step.says}")
+    if not isinstance(verdict, NoVerdict):
+        lines.append("Methods, where at most 0.05 speaks against luck:")
+        lines += [
+            f"  {method.name}: {method.value:.3g}" + ("" if method.decides else ", does not decide")
+            for method in verdict.methods
+        ]
+        if verdict.disagreement:
+            lines.append("  The methods disagree.")
+    return "\n".join(lines)
 
 
 @app.command("bench")

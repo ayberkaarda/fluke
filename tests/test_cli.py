@@ -7,6 +7,7 @@ from typer.testing import CliRunner, Result
 from fluke import __version__
 from fluke.bench import EngineSpeed
 from fluke.cli import app
+from fluke.honesty.verdict import Judgement
 
 
 def test_version() -> None:
@@ -129,6 +130,30 @@ def test_check_with_prices_that_were_kept(tmp_path: Path) -> None:
     assert result.output.count("synthetic-") == 1
 
 
+def test_run_gives_a_verdict_and_counts_on(tmp_path: Path) -> None:
+    kept = tmp_path / "prices"
+    run("data", "synthetic", "--weather", "regimes", "--bars", "800", "--folder", str(kept))
+    file = tmp_path / "my_strategy.py"
+    file.write_text(CAUSAL)
+    given = ("--market", str(next(kept.iterdir())), "--ledger", str(tmp_path / "study.ledger"))
+    costs = ("--fee", "0.001", "--spread", "0.0005", "--slippage", "0.1")
+    first = run("run", str(file), *given, *costs)
+    assert first.exit_code == 0, first.output
+    assert "Verdict: consistent with luck" in first.output
+    assert "1 trials in the study" in first.output
+    file.write_text(CAUSAL.replace("bars.close - bars.open", "bars.open - bars.close"))
+    again = run("run", str(file), *given, *costs, "--json")
+    assert Judgement.model_validate_json(again.output).trials == 2
+    file.write_text(AHEAD)
+    leak = run("run", str(file), *given, *costs)
+    assert "No verdict: uses bars that were not known yet" in leak.output
+    free = run("run", str(file), *given, "--fee", "0", "--spread", "0", "--slippage", "0")
+    assert "No verdict: without costs" in free.output
+    wrong = run("run", str(file), *given, "--fee", "9", "--spread", "0", "--slippage", "0")
+    assert wrong.exit_code == 1
+    assert "fee: Input should be" in wrong.output
+
+
 def test_check_says_that_it_runs_the_file_without_a_sandbox() -> None:
     text = " ".join(run("check", "--help").output.split())
     assert "no sandbox" in text
@@ -151,7 +176,7 @@ def test_bench_prints_its_times_and_where_they_come_from() -> None:
 
 @pytest.mark.parametrize(
     "command",
-    ["", "data", "data french", "data csv", "data synthetic", "data show", "bench", "check"],
+    ["", "data", "data french", "data csv", "data synthetic", "data show", "bench", "check", "run"],
 )
 def test_no_help_recommends_anything(command: str) -> None:
     result = run(*command.split(), "--help")
