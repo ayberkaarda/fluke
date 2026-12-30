@@ -143,3 +143,55 @@ def forecast_weeks(
         always_up=always_up,
         trials=ledger.trials(),
     )
+
+
+def page_data(report: WeeksReport, commit: str, shown: int = 60) -> dict[str, object]:
+    """The report with the names that the page reads. The last weeks are shown, whatever they hold.
+
+    `learned` are all weeks before the first one that counts. The forecasts among them were made for
+    the calibration only, so the page counts from the first one after them, which has the number 1.
+    """
+    if not 1 <= shown <= len(report.weeks):
+        raise ValueError(f"There are {len(report.weeks)} weeks, so {shown} cannot be shown")
+    chosen = report.weeks[-shown:]
+    if any(min(week.reach) < 0 for week in chosen):
+        raise ValueError("A shown range holds nothing, and the page has no way to say so")
+    return {
+        "version": 1,
+        "unit": "week",
+        "first": len(report.weeks) - shown + 1,
+        "periods": [
+            {
+                "result": week.result,
+                "ranges": [
+                    {"promised": level, "low": -reach, "high": reach}
+                    for level, reach in sorted(
+                        zip(report.levels, week.reach, strict=True), reverse=True
+                    )
+                ],
+                "rise": {"low": week.rise[0], "high": week.rise[1]},
+                "opinion": week.opinion,
+            }
+            for week in chosen
+        ],
+        "coverage": [
+            {
+                "regime": one.regime,
+                "promised": one.promised,
+                "kept": one.kept,
+                "periods": one.weeks,
+            }
+            for one in report.coverage
+        ],
+        # The model that has to answer every week comes first, and then the thresholds.
+        "abstention": [_answers(one) for one in (report.every_week, *report.abstention)],
+        "always_up": _answers(report.always_up),
+        "opinions": _answers(report.opinions),
+        "learned": report.learned,
+        "commit": commit,
+        "seed": report.seed,
+    }
+
+
+def _answers(one: Answered) -> dict[str, int]:
+    return {"answered": one.answered, "right": one.right}
