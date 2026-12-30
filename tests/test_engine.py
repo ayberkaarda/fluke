@@ -1,11 +1,12 @@
 import math
 from dataclasses import fields
 from fractions import Fraction as F  # noqa: N817
+from itertools import pairwise
 
 import numba
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import fluke.engine
@@ -15,7 +16,7 @@ from fluke.data.synthetic import Weather, World, market
 from fluke.engine import Audit, CostModel, Metrics, StrategyError
 from fluke.engine.run import UnauditedSignals
 from fluke.strategies import Momentum
-from tests.plain_engine import plain_backtest
+from tests.plain_engine import PlainResult, plain_backtest
 from tests.worlds import COSTS, FREE, backtest, from_closes
 
 steps = st.one_of(st.floats(-0.6, 1.5), st.sampled_from([-0.99, 0.0, 1e-9, 900.0]))
@@ -32,6 +33,32 @@ def cases(draw: st.DrawFn, least: int = 2) -> tuple[Market, Floats]:
     signal = draw(st.lists(positions, min_size=n, max_size=n))
     close = 100 * np.cumprod([1.0, *(1 + move for move in moves)])
     return from_closes(*close), np.array(signal)
+
+
+def sharpe_error(plain: PlainResult, close: list[float], bars_per_year: float) -> float:
+    """How far a Sharpe ratio may be off if every return is rounded once, as in the fast engine.
+
+    A return is a ratio of prices less 1, so its error is a part of the ratio and not of the
+    return. With an error e of each return, the ratio m / s moves by about e / s, because the mean
+    m is off, and by |m / s| * e / s, because the deviation s is off. Both grow without a limit if
+    the returns hardly vary.
+    """
+    largest = max(1.0, *(new / old for old, new in pairwise(close)))
+    error = 1e-15 * largest  # A few times the rounding of a double, 1.1e-16.
+    deviation = plain.annual_volatility / math.sqrt(bars_per_year)
+    return error / deviation * (math.sqrt(bars_per_year) + abs(plain.sharpe))
+
+
+ALMOST_FLAT = from_closes(100, 100.0000001, 100.0000001)
+"""The returns differ by 1e-9 only, and the double nearest to 1.000000001 is off by 1e-16."""
+
+
+def almost_lost(left: float) -> tuple[Market, Floats]:
+    """Long while the price falls to 1 % of itself and a fee of 1 % is due, then short."""
+    return from_closes(100, 1 + 100 * left, 1, 1), np.array([1.0, -1, -1, -1])
+
+
+ONE_PERCENT = CostModel(fee=0.01, spread=0, slippage=0)
 
 
 def same(left: Metrics, right: Metrics) -> None:
@@ -72,6 +99,12 @@ def test_the_last_signal_does_not_count() -> None:
 
 @settings(max_examples=300, deadline=None)
 @given(cases(), costs, st.sampled_from([12.0, 252.0, 8766.0]))
+@example((ALMOST_FLAT, np.array([1.0, 0, 0])), CostModel(fee=0.00346, spread=0, slippage=0), 252.0)
+@example((ALMOST_FLAT, np.array([1.0, 0, 0])), CostModel(fee=0.01715, spread=0, slippage=0), 252.0)
+@example(almost_lost(0), ONE_PERCENT, 12.0)
+@example(almost_lost(9e-18), ONE_PERCENT, 12.0)
+@example(almost_lost(0.9e-6), ONE_PERCENT, 12.0)
+@example(almost_lost(1.1e-6), ONE_PERCENT, 12.0)
 def test_agrees_with_the_plain_engine(
     case: tuple[Market, Floats], costs: CostModel, bars_per_year: float
 ) -> None:
@@ -86,8 +119,7 @@ def test_agrees_with_the_plain_engine(
         value, expected = getattr(fast, field.name)[0], getattr(plain, field.name)
         near = 1e-9
         if field.name == "sharpe" and plain.annual_volatility > 0:
-            # Returns are exact to 1e-16 only, and a tiny deviation makes this error large.
-            near += 1e-15 * bars_per_year / plain.annual_volatility
+            near += sharpe_error(plain, close, bars_per_year)
         assert value == pytest.approx(expected, rel=1e-8, abs=near, nan_ok=True), field.name
 
 
@@ -228,6 +260,19 @@ def test_all_is_lost_only_once() -> None:
     assert metrics.total_return[0] == -1
     assert metrics.max_drawdown[0] == 1
     assert metrics.exposure[0] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize(
+    ("left", "ruined"), [(0, True), (9e-18, True), (0.9e-6, True), (1.1e-6, False)]
+)
+def test_next_to_nothing_is_nothing(left: float, ruined: bool) -> None:
+    prices, signal = almost_lost(left)
+    # In exact numbers, something is left of the capital in the second case and not in the first.
+    exact = F(prices.bars.close[1]) / 100 - F(ONE_PERCENT.fee)
+    assert (exact > 0) == (left > 0)
+    metrics = backtest(prices, UnauditedSignals(signal), ONE_PERCENT).metrics
+    assert metrics.ruined[0] == ruined
+    assert (metrics.log_growth[0] == -math.inf) == ruined
 
 
 def test_agrees_with_fractions_on_paper() -> None:

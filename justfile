@@ -35,6 +35,11 @@ e2e: lab
 bounds:
     uv run --locked pytest
 
+# Compute all golden files anew and compare them. This takes minutes; the tests take a part.
+[env("FLUKE_GOLDEN", "all")]
+golden:
+    uv run --locked pytest tests/test_golden.py
+
 # Measure the speed of the engine on this computer.
 bench:
     uv run --locked fluke bench

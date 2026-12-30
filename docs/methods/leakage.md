@@ -2,7 +2,7 @@
 
 A signal at bar *t* may use the bars up to *t* only. If it uses a later one, the result of a backtest is worthless, however careful everything after it is. `fluke check my_strategy.py` and `fluke.honesty.leakage.look_for_leaks` search for this.
 
-**The detector shows that signals depend on later bars. It never shows that they do not.** Its best answer is therefore `nothing-found`. A dependence is nearly always a look-ahead, but not always one that earns anything: [rounding at a tie](#false-alarms) is the exception.
+**The detector shows that signals depend on later bars. It never shows that they do not.** Its best answer is therefore `nothing-found`. A dependence is nearly always a look-ahead, but not always one that earns anything: [rounding at a tie and a split by a share of the rows](#false-alarms) are the exceptions.
 
 ## How it works
 
@@ -40,6 +40,8 @@ Without `--market`, `fluke check` uses three synthetic markets: two with daily b
 Sums are rounded, and the rounding can depend on the length of a series. If a value lies exactly at the threshold of a rule, for example a share of rising days of exactly one half, the last digit decides, and the signal jumps from one side to the other. This is a dependence on later bars in the literal sense, but nothing can be gained from it.
 
 **The detector cannot tell the two apart**, because the same thing happens in both: other later bars, another signal. Small changes of the known prices do not help either, as such a share stays exactly one half. So it reports a leak and does not weaken the check. The way to find out is to round the value before the comparison, `np.round(value, 9) > 0.5`, and to check again. A tie is then gone, and a rule that looks ahead is still found. `fluke check` says so with every leak.
+
+**A split by a share of the rows is reported as well**, for example "train on the first 70 % of the rows and trade the rest". The split moves when the series gets longer, so the signal of a bar depends on how many bars follow it. No later price is used, but in real time nobody knows at which bar the 70 % end. Rounding does not help here. The same goes for positions that grow over the length of the series. Split at a fixed date or after a fixed number of bars.
 
 `fluke check` runs the Python file with all rights of the user. There is no sandbox.
 
@@ -85,6 +87,25 @@ After the changes the same 90 strategies ran again. **These figures are not blin
 
 They show that the known gaps are closed, and nothing about unknown ones. The first rerun also showed a gap that the changes had opened: evenly spaced places missed a rule that is fitted anew every 50 bars. Since then the places are drawn at random.
 
-A second blind test, with new strategies that were written after the changes, has not been made yet.
+### Second blind test
 
-<!-- Second blind test: commit, number of strategies, the same table as above. -->
+Another author wrote 133 new strategies after the changes: 62 with ordinary leaks, 10 with deliberately hidden ones, 59 clean and 2 that were set aside. They were frozen with the expected answers before the first run of `fluke check`, and met the detector as it was at commit `7e9a505`. **The detector was not changed because of the result**, and the rates hold for the present one: after the later changes to the code around it, the same 133 strategies gave the same exit code and the same output, 133 of 133.
+
+| Commit `7e9a505` | `fluke check` without a market | 95 % interval (exact) | At least one of 7 runs |
+|---|---|---|---|
+| Ordinary leaks found | 60 of 62 = **96.8 %** | 88.8 to 99.6 % | 62 of 62 |
+| Hidden leaks found | 10 of 10 = **100 %** | 69.2 to 100 % | 10 of 10 |
+| False alarms among clean strategies | 0 of 59 = **0 %** | 0 to 6.1 % | 0 of 59 |
+| Strategies that could not be checked | 0 of 133 = **0 %** | 0 to 2.7 % | 0 of 133 |
+
+The 7 runs are the one without a market and one on each of six further invented markets.
+
+- One author chose the mix of strategies. It is no sample of real ones, and the intervals cover the size of the sample and nothing else.
+- Two strategies were set aside before the run, because it is a matter of opinion whether they look ahead: one trains on the first 70 % of the rows, the other lets its positions grow evenly over the length of the series. Both are reported, see [false alarms](#false-alarms). Counted as clean, they would make it 2 of 61 = 3.3 % (0.4 to 11.3 %).
+
+The two ordinary leaks that were missed show two gaps, which are still open:
+
+- **No built-in market has a jump that comes back.** A rule that repairs a bad tick because the next price returns to the old level looks ahead, and can pass the check. Nothing warns of it.
+- **No built-in market has holidays.** A rule that reads from the next bar that a holiday is coming can pass as well. The report then says that the signal never changes.
+
+Both were found on a market that has such events, so use `--market` with prices like those that the strategy is made for.
