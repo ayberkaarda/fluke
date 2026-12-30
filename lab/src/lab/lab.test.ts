@@ -5,6 +5,7 @@ import { addMany, checkNow, isChecked, openBench, pick, pickFamily, setPeek, sli
 import { formatFor } from "./format.ts";
 import { Lab, LabError, watched } from "./lab.ts";
 import { linesOf } from "./ownFile.ts";
+import { signalsOf } from "../engine/rules.ts";
 import { above, changes, check, dissent, held, isSplit, leakStory, middle, open } from "./questions.ts";
 import { format, parse, whole } from "./route.ts";
 import { ALL, crossings, distinct, honest, nameOf, peeking, start } from "./rules.ts";
@@ -71,7 +72,30 @@ test("positions and changes are read from a curve", () => {
   expect([0, 1, 2, 3].map((bar) => Math.round(held(path, closes, bar)))).toEqual([1, -1, 0, 1]);
   // Nothing can be read from a day without a move, so it is no change.
   expect(changes(path, closes)).toBe(3);
-  expect(leakStory(path, path, closes, 1)).toEqual({ day: 2, withFuture: [1, -1], without: [1, -1] });
+});
+
+test("the story of a leak is what the rule says when the prices end on that day", () => {
+  const closes = Float64Array.from({ length: 400 }, (_, i) => 100 + 8 * Math.sin(i / 9) + 3 * Math.sin(i * 1.7));
+  const pathOf = (signals: Float64Array) => {
+    const capital = Float64Array.from(closes, () => 1);
+    for (let i = 1; i < capital.length; i++)
+      capital[i] = (capital[i - 1] ?? 1) * (1 + (signals[i - 1] ?? 0) * ((closes[i] ?? 1) / (closes[i - 1] ?? 1) - 1));
+    return { capital, metrics: { totalReturn: 0 } } as Parameters<typeof held>[0];
+  };
+  for (const rule of [
+    { family: "crossings", short: 5, long: 40, peek: true },
+    { family: "momentum", bars: 20, peek: true },
+  ] as const) {
+    const signals = signalsOf(rule);
+    const full = signals(closes);
+    const story = leakStory(pathOf(full), pathOf(signalsOf({ ...rule, peek: false })(closes)), closes, 53);
+    const from = story.day - story.withFuture.length;
+    const sides = (row: Float64Array) => [...row.slice(from, story.day)].map(Math.sign);
+    expect(story.day).toBeGreaterThan(53);
+    expect(story.withFuture).toEqual(sides(full));
+    expect(story.without).toEqual(sides(signals(closes.slice(0, story.day))));
+    expect(story.without.at(-1)).toBe(-(story.withFuture.at(-1) ?? 0));
+  }
 });
 
 test("luck is counted and halved as the texts say", () => {

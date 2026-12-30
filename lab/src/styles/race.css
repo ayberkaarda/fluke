@@ -168,6 +168,12 @@
         strong {
           font-size: 32px;
         }
+
+        /* On a phone the crowd reaches below this line. */
+        span {
+          padding: 1px 0 1px 4px;
+          background: var(--color-sun);
+        }
       }
     }
   }

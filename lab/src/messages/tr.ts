@@ -58,7 +58,7 @@ export const tr: Messages = {
   "rail.none": "yok",
   "rail.unchecked": "henüz bakılmadı",
   "rail.stopped": "burada durdu",
-  "rail.foundOn": "{n}. günde bulundu",
+  "rail.foundOn": "bulundu, örn. {n}. gün",
   "rail.again": "{x}, daha önce açıldı",
 
   "rule.0.title": "Üç yılda {p}.",

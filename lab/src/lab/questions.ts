@@ -26,7 +26,10 @@ export interface Checked {
   readonly leak: LeakStory | null;
 }
 
-/** Twelve decisions up to the one that the future changed, 1 for a rise and -1 for a fall. */
+/**
+ * Twelve decisions up to one that the future changed, 1 for a rise and -1 for a fall: of the rule
+ * with all prices, and of the same rule when the prices end on that day.
+ */
 export interface LeakStory {
   /** Counted from 1. */
   readonly day: number;
@@ -68,11 +71,23 @@ export function changes(path: Path, closes: Float64Array): number {
   return count;
 }
 
-export function leakStory(claimed: Path, known: Path, closes: Float64Array, bar: number): LeakStory {
+/**
+ * The engine also finds a leak by inventing other later prices, and then the real decisions of that
+ * day may agree. So the story is told on a day from there on where they do not, best with a rise
+ * against a fall. A rule that peeks has the decision of tomorrow on each day but the last one,
+ * where it has none but its own. So with the prices cut, only the last decision is another one.
+ */
+export function leakStory(claimed: Path, known: Path, closes: Float64Array, first: number): LeakStory {
+  const side = (path: Path, bar: number) => Math.sign(Math.round(held(path, closes, bar)));
+  const bars = Array.from({ length: closes.length - 1 }, (_, bar) => bar).filter(
+    (bar) => closes[bar + 1] !== closes[bar] && side(claimed, bar) !== side(known, bar),
+  );
+  const later = bars.filter((bar) => bar >= first);
+  const bar = later.find((one) => side(claimed, one) * side(known, one) < 0) ?? later[0] ?? bars[0];
+  if (bar === undefined) throw new Error("No decision shows the leak");
   const from = Math.max(0, bar - 11);
-  const side = (path: Path) =>
-    Array.from({ length: bar - from + 1 }, (_, i) => Math.sign(Math.round(held(path, closes, from + i))));
-  return { day: bar + 1, withFuture: side(claimed), without: side(known) };
+  const withFuture = Array.from({ length: bar - from + 1 }, (_, i) => side(claimed, from + i));
+  return { day: bar + 1, withFuture, without: [...withFuture.slice(0, -1), side(known, bar)] };
 }
 
 /** Look for look-ahead, and run the rule without the future. That run is a try as well. */

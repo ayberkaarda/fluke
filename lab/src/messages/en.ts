@@ -59,7 +59,7 @@ export const en = {
   "rail.none": "none",
   "rail.unchecked": "not checked yet",
   "rail.stopped": "stopped here",
-  "rail.foundOn": "found on day {n}",
+  "rail.foundOn": "found, e.g. day {n}",
   "rail.again": "{x}, opened before",
 
   // Corrections, on the first screen

@@ -43,6 +43,13 @@ test("the first rule loses at every step and ends as luck", async ({ page }) => 
   await expect(page.locator(".change b")).not.toHaveText(raw ?? "");
   await page.getByRole("button", { name: "See how it was found" }).click();
   await expect(heading(page)).toHaveText("This rule sees the future.");
+  // Both runs agree on every day but the last, where they have to say something else.
+  const said = await page
+    .locator(".sides tbody tr")
+    .evaluateAll((rows) => rows.map((row) => [...row.querySelectorAll("svg")].map((one) => one.getAttribute("aria-label"))));
+  expect(said).toHaveLength(2);
+  expect(said[0]?.slice(0, -1)).toEqual(said[1]?.slice(0, -1));
+  expect(said[0]?.at(-1)).not.toBe(said[1]?.at(-1));
   await page.getByRole("button", { name: "Go on without the future" }).click();
   for (const [i, name] of ["Next correction", "Next correction", "Next correction", "Show the verdict"].entries()) {
     await page.getByRole("button", { name }).click();
