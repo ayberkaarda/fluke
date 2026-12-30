@@ -15,7 +15,7 @@ from fluke.compiled import Floats, thread_limit
 from fluke.data.bars import Bars
 from fluke.data.synthetic import Weather, World, market
 from fluke.engine import CostModel, Strategy, backtest
-from fluke.engine.run import BLOCK_BYTES, _run
+from fluke.engine.run import _run, blocks
 from fluke.honesty.ledger import Ledger
 from fluke.strategies import Crossings
 
@@ -67,7 +67,7 @@ def engine_speed(variants: int, bars: int, threads: int, repeats: int) -> Engine
     """Measure the engine on a synthetic market."""
     prices = market(World(weather=Weather.RANDOM_WALK, bars=bars, seed=0))
     random = np.random.default_rng(0)
-    rows = min(variants, max(1, BLOCK_BYTES // (8 * bars)))  # As many as the engine asks for.
+    _, rows = next(blocks(variants, bars))  # As many as the engine asks for.
     throws = random.integers(-1, 2, (rows, bars // HOLD + 1)).astype(np.float64)
     ready = _Ready(np.repeat(throws, HOLD, axis=1)[:, :bars].copy(), variants)
 
