@@ -336,14 +336,12 @@ def test_a_strategy_sees_bars_only_and_cannot_change_them() -> None:
 def test_the_engine_offers_nothing_that_takes_positions() -> None:
     assert set(fluke.engine.__all__) == {
         "CostModel",
-        "FinalResults",
         "Audit",
         "Metrics",
         "Results",
         "Strategy",
         "StrategyError",
         "backtest",
-        "open_final_period",
     }
 
 

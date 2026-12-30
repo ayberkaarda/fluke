@@ -278,7 +278,7 @@ class Ledger:
             connection.execute("BEGIN IMMEDIATE")
             self._read(connection)
             if marks is not None:
-                known = self._known(marks)
+                known = self._known(marks) if "final" in about else 0.0
                 if "final" in about or market_key not in self._seen:
                     every, kept = _thinned(marks)
                     about, data = {**about, "every": every}, kept.astype("<u8").tobytes()
