@@ -1,0 +1,138 @@
+name: release
+
+# Builds everything that a release offers and puts it into a draft. A person reads the draft and publishes it.
+# Nothing comes from a cache, so that no other workflow can change what is in the files.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  notes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The browser tests and the scanners run there only.
+      - name: Refuse a commit that is not on main or has not passed all checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/check-release.sh "$GITHUB_REPOSITORY" "$(git rev-parse HEAD)"
+      # Fails if the tag is not the version of the project.
+      - run: python3 scripts/release.py notes "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: dist/notes.md
+          if-no-files-found: error
+
+  packages:
+    needs: notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.9
+          enable-cache: false
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: just@1.60.0
+      - run: just python
+      - run: python3 scripts/release.py packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: |
+            dist/fluke-*.whl
+            dist/fluke-*.tar.gz
+          if-no-files-found: error
+
+  try:
+    needs: packages
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+        kind: [whl, tar.gz]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.9
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: dist
+      - run: uv run --no-project --python 3.13 scripts/release.py try dist/fluke-*.${{ matrix.kind }}
+
+  site:
+    needs: notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.30.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: just@1.60.0
+      - run: pnpm --dir lab install --frozen-lockfile
+      - run: just lab
+      - run: python3 scripts/release.py site
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: dist/fluke-lab-*.zip
+          if-no-files-found: error
+
+  draft:
+    needs: [try, site]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The only job that may change something.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - run: python3 scripts/release.py checksums
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Fluke ${GITHUB_REF_NAME#v}" --notes-file notes.md fluke-*.whl fluke-*.tar.gz fluke-*.zip SHA256SUMS
