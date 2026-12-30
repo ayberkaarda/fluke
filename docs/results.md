@@ -37,7 +37,7 @@ In worlds with nothing but luck, "not explained by luck alone" is wrong. The tar
 | 100 | 24,000 | **1.5 %** (1.4 to 1.7) | 1.8 % (1.6 to 2.0) | 4.7 % (4.5 to 5.0) | 64.3 % (63.7 to 64.9) | reached |
 | 1,000 | 24,000 | **0.8 %** (0.7 to 0.9) | 0.9 % (0.7 to 1.0) | 3.8 % (3.6 to 4.1) | 70.0 % (69.4 to 70.6) | reached |
 
-Half of the runs have unrelated variants (coins), half have related ones (crossings of moving averages with neighbouring settings). There are four kinds of weather and lengths of 500, 1,250 and 2,500 returns, which makes 72 cells of 1,000 runs. No cell is above 5 % in a binomial test at 0.05/72, neither for the verdict nor for one of its two methods.
+Half of the runs have unrelated variants (coins), half have related ones (crossings of moving averages with neighbouring settings). There are four kinds of weather and lengths of 500, 1,250 and 2,500 returns, which makes 72 cells of 1,000 runs. No cell is above 5 % in a binomial test at 0.05/72, neither for the verdict nor for one of its two methods. The highest single cells are 4.9 % for the verdict, 6.8 % for the deflated ratio and 6.3 % for the reality check; among 72 cells some lie above 5 % by chance.
 
 The verdict stays far below 5 % because the deflated Sharpe ratio is strict, above all for unrelated variants: there the verdict was wrong in less than 0.1 % of the runs, for related ones in 2.9 % (2.7 to 3.1). The [reason](methods/statistics.md#what-the-best-of-many-shows-by-luck) lies in its formula. This is not free, as the next table shows.
 
