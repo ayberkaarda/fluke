@@ -187,7 +187,7 @@ export const en = {
   "race.other": "Try another market",
   "race.leader": "In front now: no. {n}",
   "race.winner": "The winner: no. {n}",
-  "race.right": "made money in {k} of {m} months",
+  "race.right": "gained in {k} of {m} months",
   "race.same": "The same rules, new data, 2 years",
   "race.sameShort": "New data,\n2 years",
   "race.who": "Who will win?",
