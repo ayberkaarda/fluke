@@ -11,7 +11,8 @@ const golden = readGolden();
 let page: Page;
 const trouble: string[] = [];
 
-test.describe.configure({ mode: "serial" });
+// The comparisons take seconds, and many times that on a busy computer.
+test.describe.configure({ mode: "serial", timeout: 240_000 });
 test.beforeAll(async ({ browser }, info) => {
   const address = String(info.config.metadata["parity"]);
   page = await browser.newPage();

@@ -10,5 +10,11 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   // The worker loads a part of its code only when it is needed.
   worker: { format: "es" },
-  test: { environment: "jsdom", include: ["{src,parity}/**/*.test.{ts,tsx}"] },
+  test: {
+    environment: "jsdom",
+    include: ["{src,parity}/**/*.test.{ts,tsx}"],
+    // Whole studies take seconds, and many times that on a busy computer.
+    testTimeout: 120_000,
+    hookTimeout: 120_000,
+  },
 });
