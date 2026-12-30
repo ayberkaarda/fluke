@@ -55,6 +55,8 @@ class Task:
     part: str
     kind: str
     base: int
+    panel: str
+    """Checksum of the bars."""
     first: int = 0
     last: int = 1
 
@@ -197,6 +199,9 @@ def way(
             wait_if_paused()
             verdict = _judged(audit(markets[place], rules[name], costs, ledger, seed=seed))
             shown = {"market": markets[place].name, "family": name, **told(verdict)}
+            # These belong to the winner. A run that goes on after the opening must not differ.
+            for name_of_final in ("new_data", "final", "final_low", "final_high", "conclusion"):
+                del shown[name_of_final]
             shown["setting"] = setting(rules[name], verdict.variant)
             answer["cells"].append(shown)
     _, place, name, _ = winner_of(found)
@@ -223,7 +228,16 @@ def _load(folder: Path, industries: int) -> list[Market]:
             f"{folder} has {len(files)} of {industries} portfolios. Get them with\n"
             f"  fluke data french --industries {industries} --accept-terms"
         )
-    return [store.load(file) for file in files]
+    markets = [store.load(file) for file in files]
+    if any(not np.array_equal(m.bars.time, markets[0].bars.time) for m in markets):
+        sys.exit("The portfolios do not have the same days")
+    return markets
+
+
+def panel_key(markets: list[Market]) -> str:
+    """A checksum of all names, times and prices, so that results belong to exactly these."""
+    parts = [f"{market.name} {market.bars.fingerprint()}" for market in markets]
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
 def job(task: Task) -> list[dict[str, Any]]:
@@ -231,7 +245,10 @@ def job(task: Task) -> list[dict[str, Any]]:
     design = tomllib.loads(DESIGN.read_text(encoding="utf-8"))
     rules, costs = families(design), CostModel(**design["costs"])
     folder = Path(task.folder)
-    cut = [part_of(m, design["parts"][task.part]) for m in _load(folder, design["industries"])]
+    markets = _load(folder, design["industries"])
+    if panel_key(markets) != task.panel:
+        sys.exit("The portfolios were changed while the study was running")
+    cut = [part_of(market, design["parts"][task.part]) for market in markets]
     whole, known = [market for market, _ in cut], cut[0][1]
     if task.kind == REAL:
         path = ledger_path(folder, task.part)
@@ -339,14 +356,16 @@ def study(*, development: bool, workers: int, worlds: int | None, folder: Path) 
     digest = hashlib.sha256(text).hexdigest()
     origin = provenance.collect()
     commit = (origin.commit or "none")[:12]
-    kept = HERE / "runs" / f"industries-{base}-{digest[:12]}-{commit}.jsonl"
     if development:
         made_up(folder, base, design)
+    markets = _load(folder, design["industries"])
+    panel = panel_key(markets)
+    kept = HERE / "runs" / f"industries-{base}-{digest[:12]}-{commit}-{panel[:12]}.jsonl"
+    if development:
         kept = folder / kept.name
     else:
         if origin.modified:
             sys.exit("Commit everything first, so that the result belongs to a commit")
-        markets = _load(folder, design["industries"])
         if {market.origin.checksum for market in markets} != {design["checksum"]}:
             sys.exit("The library has changed its file since the design was made")
         for part in design["parts"]:
@@ -354,9 +373,11 @@ def study(*, development: bool, workers: int, worlds: int | None, folder: Path) 
             if path.exists() and not kept.exists():
                 sys.exit(f"The final period was opened before, see {path}. It is new only once")
     count = worlds or design["worlds"]
-    tasks = {f"{part}-{REAL}": Task(str(folder), part, REAL, base) for part in design["parts"]} | {
+    tasks = {
+        f"{part}-{REAL}": Task(str(folder), part, REAL, base, panel) for part in design["parts"]
+    } | {
         f"{part}-{kind}-{first}": Task(
-            str(folder), part, kind, base, first, min(first + CHUNK, count)
+            str(folder), part, kind, base, panel, first, min(first + CHUNK, count)
         )
         for first in range(0, count, CHUNK)
         for kind in WORLDS

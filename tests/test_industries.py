@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import tomllib
 from collections.abc import Callable
@@ -8,7 +9,9 @@ import numpy as np
 import pytest
 
 from fluke import provenance
-from fluke.data.bars import Market
+from fluke.compiled import Floats
+from fluke.data import store
+from fluke.data.bars import Bars, Market
 from fluke.honesty.ledger import Ledger
 from studies import industries
 from studies.industries import REAL, WORLDS, Task, fits, job, made_up, part_of, shuffled, study
@@ -46,6 +49,11 @@ def small(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return design
 
 
+def real_task(folder: Path) -> Task:
+    panel = industries.panel_key(industries._load(folder, 3))
+    return Task(str(folder), "only", REAL, 1, panel)
+
+
 def cut(folder: Path, design: dict[str, Any]) -> tuple[list[Market], int]:
     parts = [part_of(m, design["parts"]["only"]) for m in industries._load(folder, 3)]
     return [market for market, _ in parts], parts[0][1]
@@ -74,7 +82,7 @@ def test_a_world_keeps_the_days_together(tmp_path: Path, small: dict[str, Any], 
 
 
 def test_the_real_data_open_their_final_period_once(tmp_path: Path, small: dict[str, Any]) -> None:
-    task = Task(str(tmp_path), "only", REAL, 1)
+    task = real_task(tmp_path)
     [found] = job(task)
     assert fits(task, [found])
     assert not fits(task, [{**found, "winner": {}}])
@@ -85,8 +93,48 @@ def test_the_real_data_open_their_final_period_once(tmp_path: Path, small: dict[
     assert found["winner"]["net"] == max(cell["net"] for cell in found["cells"])
     assert found["winner"]["net"] == pytest.approx(max(found["families"].values()))
     assert {cell["trials"] for cell in found["cells"]} == {ledger.trials()} == {48}
-    assert all(cell["new_data"] is None for cell in found["cells"])
+    assert not any({"new_data", "conclusion"} & set(cell) for cell in found["cells"])
     assert found["winner"]["final"] is not None
+    assert small["industries"] == 3
+
+
+def test_a_run_that_was_stopped_after_the_opening_gives_the_same(
+    tmp_path: Path, small: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop(*_: object) -> Floats:
+        raise KeyboardInterrupt
+
+    task = real_task(tmp_path)
+    [undisturbed] = job(task)
+    path = industries.ledger_path(tmp_path, "only")
+    path.unlink()
+    with monkeypatch.context() as patch:
+        patch.setattr("fluke.honesty.final.net_returns", stop)
+        with pytest.raises(KeyboardInterrupt):
+            job(task)
+    assert len(Ledger(path).openings) == 1
+    assert job(task) == [undisturbed]
+    assert len(Ledger(path).openings) == 1
+    # Also if it was stopped after the outcome, but before the result was kept.
+    assert job(task) == [undisturbed]
+    assert small["industries"] == 3
+
+
+def test_other_bars_are_another_study(tmp_path: Path, small: dict[str, Any]) -> None:
+    task = real_task(tmp_path)
+    first = industries._load(tmp_path, 3)[0]
+    close = first.bars.close.copy()
+    close[7] *= 1.001
+    changed = dataclasses.replace(first, bars=Bars.from_closes(first.bars.time, close))
+    store.save(changed, tmp_path / f"{first.name}.parquet")
+    assert changed.origin.checksum == first.origin.checksum
+    assert real_task(tmp_path).panel != task.panel
+    with pytest.raises(SystemExit, match="were changed"):
+        job(task)
+    # One day less in one portfolio would shift its days against the others.
+    store.save(dataclasses.replace(first, bars=first.bars[1:]), tmp_path / f"{first.name}.parquet")
+    with pytest.raises(SystemExit, match="same days"):
+        real_task(tmp_path)
     assert small["industries"] == 3
 
 
