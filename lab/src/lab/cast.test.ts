@@ -5,7 +5,7 @@ const kept = (count: number) => keptOf({ regime: "all", promised: 0.9, kept: cou
 const answers = (right: number, answered: number) => ({ answered, right });
 
 test("the promise is kept from 88 to 92 in 100 and not beyond", () => {
-  expect([879, 880, 900, 920, 921].map(kept)).toEqual(["under", "in", "in", "in", "over"]);
+  expect([874, 876, 900, 924, 926].map(kept)).toEqual(["under", "in", "in", "in", "over"]);
   expect(keptOf({ regime: "calm", promised: 0.9, kept: 0, periods: 0 })).toBeNull();
 });
 

@@ -5,8 +5,8 @@ import type { Coverage, ForecastData } from "../engine/api.ts";
  * they are bad for the model.
  */
 
-/** The goal for a promise of 90 in 100, over all forecasts. */
-export const GOAL = { low: 0.88, high: 0.92 } as const;
+/** The goal for a promise of 90 in 100, in whole percent as the page shows it. */
+export const GOAL = { low: 88, high: 92 } as const;
 /** A difference that luck alone shows in one of twenty cases, asked in one direction. */
 const CLEAR = 1.645;
 
@@ -14,7 +14,7 @@ export type Kept = "in" | "under" | "over";
 
 export function keptOf({ kept, periods }: Coverage): Kept | null {
   if (periods === 0) return null;
-  const share = kept / periods;
+  const share = Math.round((100 * kept) / periods);
   return share < GOAL.low ? "under" : share > GOAL.high ? "over" : "in";
 }
 
