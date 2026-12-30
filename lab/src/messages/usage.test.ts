@@ -8,13 +8,13 @@ const source = globSync("src/**/*.{ts,tsx}")
   .map((name) => readFileSync(name, "utf-8"))
   .join("\n");
 
-/** Keys that are put together, such as `csv.${code}`, are found by their pattern. */
+/** Keys that are put together, such as `csv.${code}`, are found by their pattern. A part can be empty. */
 const patterns = [...source.matchAll(/`([a-zA-Z0-9.]*(?:\$\{[^}]+\}[a-zA-Z0-9.]*)+)`/g)].map(
-  ([, text = ""]) => new RegExp(`^${text.replaceAll(".", "\\.").replace(/\$\{[^}]+\}/g, ".+")}$`),
+  ([, text = ""]) => new RegExp(`^${text.replaceAll(".", "\\.").replace(/\$\{[^}]+\}/g, ".*")}$`),
 );
 
 test("no text of the page is left over", () => {
-  const narrow = patterns.filter((one) => /[a-z]{2}/.test(one.source.replaceAll(".+", "")));
+  const narrow = patterns.filter((one) => /[a-z]{2}/.test(one.source.replaceAll(".*", "")));
   const left = (Object.keys(messages.en) as Key[]).filter(
     (key) => !source.includes(`"${key}"`) && !narrow.some((one) => one.test(key)) && !source.includes(`text.${key}`),
   );
