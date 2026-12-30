@@ -1,0 +1,91 @@
+"""The files that this package writes for the lab must be the ones that it would write now."""
+
+import json
+import math
+
+import pytest
+
+from fluke.data.synthetic import Weather, World, market
+from fluke.honesty.verdict import NoVerdict, Reason
+from fluke.report import Forecast, Report, report
+from studies import golden, lab_tables, lab_types
+
+TOLERANCE = 1e-9
+"""Logarithms and powers differ in the last digits between computers. The lab is compared with the
+files, and with a smaller tolerance."""
+
+
+def difference(expected: object, found: object, place: str = "") -> str | None:
+    """The first place where two answers are not the same, or None."""
+    if isinstance(expected, dict) and isinstance(found, dict):
+        if expected.keys() != found.keys():
+            return f"{place}: other names"
+        pairs = [(f"{place}.{key}", expected[key], found[key]) for key in expected]
+    elif isinstance(expected, list) and isinstance(found, list):
+        if len(expected) != len(found):
+            return f"{place}: another length"
+        pairs = [
+            (f"{place}[{i}]", *pair) for i, pair in enumerate(zip(expected, found, strict=True))
+        ]
+    elif isinstance(expected, float) and isinstance(found, float):
+        same = math.isclose(expected, found, rel_tol=TOLERANCE, abs_tol=1e-12)
+        return None if same else f"{place}: {expected} and {found}"
+    else:
+        return None if expected == found else f"{place}: {expected} and {found}"
+    return next((found for pair in pairs if (found := difference(pair[1], pair[2], pair[0]))), None)
+
+
+@pytest.mark.parametrize("name", golden.FILES)
+def test_the_golden_vectors_are_what_the_package_says(name: str) -> None:
+    kept = json.loads((golden.FOLDER / f"{name}.json").read_text(encoding="utf-8"))
+    assert difference(kept, json.loads(golden.code(name))) is None
+
+
+def test_a_difference_is_noticed() -> None:
+    assert difference({"a": [1.0, 2]}, {"a": [1.0 + 1e-12, 2]}) is None
+    for other in ({"a": [1.0 + 1e-6, 2]}, {"a": [1.0, 3]}, {"a": [1.0]}, {"b": [1.0, 2]}, {}):
+        assert difference({"a": [1.0, 2]}, other) is not None
+
+
+def test_there_are_no_other_golden_files() -> None:
+    assert {file.stem for file in golden.FOLDER.iterdir()} == set(golden.FILES)
+
+
+def test_the_types_of_the_lab_are_made_from_the_present_classes() -> None:
+    assert lab_types.FILE.read_text(encoding="utf-8") == lab_types.types()
+
+
+def test_the_table_of_the_normal_distribution_is_the_one_of_numpy() -> None:
+    assert lab_tables.FILE.read_text(encoding="utf-8") == lab_tables.code()
+
+
+def test_a_report_says_what_is_needed_to_repeat_it_and_shows_no_price() -> None:
+    prices = market(World(weather=Weather.RANDOM_WALK, bars=600, seed=1))
+    verdict = NoVerdict(reason=Reason.NO_COSTS, detail="every trade was free")
+    written = report(prices, verdict, seed=3)
+    assert Report.model_validate_json(written.model_dump_json()) == written
+    assert (written.market.bars, written.seed, written.market.synthetic) == (600, 3, True)
+    assert str(float(prices.bars.close[-1])) not in written.model_dump_json()
+
+
+def test_a_forecast_with_a_range_the_wrong_way_round_is_refused() -> None:
+    period = {
+        "result": 0.01,
+        "ranges": [{"promised": 0.9, "low": 0.1, "high": -0.1}],
+        "rise": {"low": 0.4, "high": 0.6},
+        "opinion": "none",
+    }
+    forecast = {
+        "unit": "week",
+        "first": 1,
+        "periods": [period],
+        "coverage": [],
+        "abstention": [],
+        "always_up": {"answered": 1, "right": 1},
+        "commit": "0",
+        "seed": 0,
+    }
+    with pytest.raises(ValueError, match="above the high one"):
+        Forecast.model_validate(forecast)
+    period["ranges"] = [{"promised": 0.9, "low": -0.1, "high": 0.1}]
+    assert Forecast.model_validate(forecast).version == 1
