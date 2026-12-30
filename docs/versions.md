@@ -29,4 +29,4 @@ Companions that were added:
 
 | Advisory | Package | Why it is accepted |
 |---|---|---|
-| CVE-2026-92786 | lightgbm 4.7.0 | A crafted model file can write outside its memory when contributions of features are computed. Fluke never loads a model file that it did not write itself. No fixed version exists yet. Remove the exception as soon as there is one |
+| CVE-2026-92786 | lightgbm 4.7.0 | A crafted model file can write outside its memory when contributions of features are computed. Fluke never loads a model file that it did not write itself, and no public function takes a path to one. No fixed version exists yet. Remove the exception as soon as there is one |
