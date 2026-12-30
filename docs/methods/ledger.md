@@ -35,9 +35,9 @@ A variant is known by a checksum of its signals, together with a checksum of the
 | The same rule in another market | again |
 | The same rule over some bars more or less | again |
 
-`Results.trials` counts all markets of the study, `trials_in_market` only this one. If the best result was picked from several markets, or if the period was changed on the way, the first number is the right one. Trials that resemble each other are not independent; a later step estimates how many there really were.
+`Results.trials` counts all markets of the study, `trials_in_market` only this one. If the best result was picked from several markets, or if the period was changed on the way, the first number is the right one. Both are read at the same moment. Trials that resemble each other are not independent; a later step estimates how many there really were.
 
-If somebody tries several costs and shows the best result, the ledger does not count this, but the costs are in the entries.
+**Not counted:** several costs, or several values for the bars per year, with the same signals. Both change the result, so the best one of several looks better than it should. Both are in the entry of each run.
 
 ## When something goes wrong
 
@@ -46,17 +46,18 @@ If somebody tries several costs and shows the best result, the ledger does not c
 | Crash before the entry is finished | SQLite takes the unfinished entry back at the next start. There was no result either |
 | Crash after the entry, before the result | the trials stay and count. Another run does not count them twice |
 | Two programs at once | one waits for the other, up to 30 seconds. After that there is an error, no entry and no result |
-| File missing, damaged, or an entry changed, removed or inserted | an error, and no results until it is solved. Put back a copy, or start a new study and say that the older trials were lost |
+| Crash while the ledger is started | an empty file stays, and the next `Ledger.new` uses it |
+| File missing, damaged, or an entry changed, removed or inserted, also while a program has it open | an error, and no results until it is solved. Put back a copy, or start a new study and say that the older trials were lost |
 | Older copy put back | noticed by a program that has the ledger open, but not by one that is started later |
 | Ledger with the same name exists | it is opened or refused, never replaced |
 
-Each entry contains the checksum of the one before it. Do not put the file on a network drive; SQLite cannot lock it there reliably.
+Each entry contains the checksum of the one before it, and every use of the ledger checks all of them. A ledger stays with its file if the program changes its folder. Do not put the file on a network drive; SQLite cannot lock it there reliably.
 
 ## What it cannot enforce
 
 Python has no closed doors. These ways around the ledger exist:
 
-- private functions, whose names start with an underscore, or other software that computes results;
+- private functions, whose names start with an underscore, methods replaced in the class itself, or other software that computes results;
 - a new ledger for each attempt, or a ledger that is deleted;
 - a file that was written anew with correct checksums, as they contain no secret;
 - a `Results` object that somebody filled in by hand;

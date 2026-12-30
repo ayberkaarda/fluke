@@ -22,7 +22,9 @@ Results are the same to the last bit with 1 and 12 threads; a test checks that.
 
 | | Target | Measured | |
 |---|---|---|---|
-| Leaking strategies that are found | 12 of 12 | **17 of 17**, in each of 80 synthetic markets | reached |
-| Clean strategies with an alarm | 0 of 12 | **0 of 17**, in each of 80 synthetic markets | reached |
+| Leaking strategies that are found | 12 of 12 | **21 of 21**, in each of 100 synthetic markets | reached |
+| Clean strategies with an alarm | 0 of 12 | **0 of 20**, in each of 100 synthetic markets | reached |
+| Blind test at commit `45d02de`: ordinary leaks found | none | **42 of 46 = 91.3 %** (79.2 to 97.6 %) | |
+| Blind test at commit `45d02de`: false alarms | none | **2 of 37 = 5.4 %** (0.7 to 18.2 %) | |
 
-Repeat it with `uv run python -m studies.leaks`. The strategies were written together with the detector, so this is no estimate for strategies of others: see [how it is checked](methods/leakage.md#how-it-is-checked).
+Repeat it with `uv run python -m studies.leaks`. The strategies of the first two lines were written together with the detector, so they are no estimate for strategies of others. The blind test was made before the changes that it led to; the intervals are 95 % and exact. A second one with new strategies has not been made yet. See [how it is checked](methods/leakage.md#how-it-is-checked).
