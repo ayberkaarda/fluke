@@ -17,6 +17,11 @@ Small choices that are cheap to reverse. Larger ones are in [docs/adr](adr).
 | 2026-12-30 | A null world has an unknown Sharpe ratio, not 0 | Only the average over many null worlds is known |
 | 2026-12-30 | Prices from 1e-100 to 1e100 and moves up to 1,000 times are the only ones that are accepted | One check at the door instead of special cases in every formula |
 | 2026-12-30 | Signals are computed with one Numba thread | The same result with 1 and 12 threads matters more than the time it takes |
+| 2026-12-30 | The ledger is an argument of `backtest`, and there is none in the memory only | Whoever wants a result has to say where its trials are counted |
+| 2026-12-30 | A trial is known by its signals and prices, not by its name | A renamed variant is no new try, and a changed one under the old name is |
+| 2026-12-30 | The detector uses one strategy object for all runs, short series first | The engine does the same, so a rule that remembers earlier calls shows itself |
+| 2026-12-30 | The best answer of the detector is `nothing-found` | It cannot prove that there is no leak |
+| 2026-12-30 | `fluke check` runs the file without a sandbox and says so | Python has no reliable sandbox, and a weak one would promise too much |
 | 2026-12-30 | Synthetic markets have no drift | Without it, "no signal" means that no rule can expect to earn anything, also one that is always long |
 | 2026-12-30 | Slippage uses the volatility of the last 20 returns | It has to be known at the trade, and one month of daily bars is a common length |
 | 2026-12-30 | Prices of real markets cannot be stored inside of a Git repository | A rule that the code enforces is not forgotten |
