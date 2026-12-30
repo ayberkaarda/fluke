@@ -33,9 +33,7 @@ def overfitting_probability(returns: Floats, blocks: int = BLOCKS) -> float:
     chosen = np.zeros((_choices(blocks), blocks), dtype=np.bool_)
     for row, choice in zip(chosen, itertools.combinations(range(blocks), blocks // 2), strict=True):
         row[list(choice)] = True
-    ranks = _ranks(sums, squares, chosen, length * blocks // 2)
-    # The logit of rank / (variants + 1) is not above 0 up to the middle.
-    return float(np.mean(ranks / (variants + 1) <= 0.5))
+    return float(np.mean(_behind(sums, squares, chosen, length * blocks // 2)))
 
 
 def _choices(blocks: int) -> int:
@@ -46,10 +44,13 @@ def _choices(blocks: int) -> int:
 
 
 @parallel_kernel
-def _ranks(sums: Floats, squares: Floats, chosen: Flags, bars: int) -> Floats:
-    """The rank in the other half of the variant that was best in the chosen half; 1 is worst."""
+def _behind(sums: Floats, squares: Floats, chosen: Flags, bars: int) -> Floats:
+    """Whether the best variant of the chosen half is not above the median of the other half.
+
+    If several share the first place, this is the share of them for which it holds.
+    """
     variants = sums.shape[1]
-    ranks = np.empty(len(chosen))
+    behind = np.empty(len(chosen))
     for c in prange(len(chosen)):
         total = np.zeros((2, variants))
         square = np.zeros((2, variants))
@@ -58,20 +59,28 @@ def _ranks(sums: Floats, squares: Floats, chosen: Flags, bars: int) -> Floats:
             for v in range(variants):
                 total[side, v] += sums[s, v]
                 square[side, v] += squares[s, v]
-        best, highest = 0, -np.inf
+        inside, outside = np.empty(variants), np.empty(variants)
         for v in range(variants):
-            ratio = _ratio(total[0, v], square[0, v], bars)
-            if ratio > highest:
-                best, highest = v, ratio
-        reached = _ratio(total[1, best], square[1, best], bars)
-        below, equal = 0, 0
+            inside[v] = _ratio(total[0, v], square[0, v], bars)
+            outside[v] = _ratio(total[1, v], square[1, v], bars)
+        highest = inside.max()
+        first, late = 0, 0
+        reached, below, equal = np.nan, 0, 0
         for v in range(variants):
-            ratio = _ratio(total[1, v], square[1, v], bars)
-            below += ratio < reached
-            equal += ratio == reached
-        # Variants with the same ratio share the mean of their ranks.
-        ranks[c] = below + (equal + 1) / 2
-    return ranks
+            if inside[v] != highest:
+                continue
+            if outside[v] != reached:  # Copies have the same rank, which is counted once.
+                reached = outside[v]
+                below, equal = 0, 0
+                for other in outside:
+                    below += other < reached
+                    equal += other == reached
+            first += 1
+            # Variants with the same ratio share the mean of their ranks. The logit of
+            # rank / (variants + 1) is not above 0 up to the middle.
+            late += below + (equal + 1) / 2 <= (variants + 1) / 2
+        behind[c] = late / first
+    return behind
 
 
 @kernel
