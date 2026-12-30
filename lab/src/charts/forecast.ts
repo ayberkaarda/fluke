@@ -1,4 +1,5 @@
 import type { Coverage, ForecastData, ForecastPeriod } from "../engine/api.ts";
+import { GOAL } from "../lab/cast.ts";
 import { ball, DAWN, INK, MARK, type Stage, type Tag } from "./stage.ts";
 
 type Range = ForecastPeriod["ranges"][number];
@@ -24,21 +25,44 @@ export function wasRight({ opinion, result }: ForecastPeriod): boolean | null {
   return opinion === "none" ? null : opinion === "up" === result > 0;
 }
 
+/** Which periods are shown together. If all of them would stand on top of each other, it is the part
+ * around `now`. */
+export function windowOf(count: number, now: number, w: number): readonly [number, number] {
+  const small = w < 500;
+  const room = w - (small ? 40 : 52) - 18;
+  const size = Math.max(2, Math.min(count, Math.floor(room / (small ? 10 : 13)) + 1));
+  const from = Math.min(count - size, Math.floor(now / size) * size);
+  return [Math.max(0, from), Math.max(0, from) + size];
+}
+
 export interface WeeksWords {
   readonly pct: (share: number) => string;
   readonly which: string;
   readonly legendRange: string;
   readonly legendOpinion: string;
+  /** Says which periods are shown, if not all are. */
+  readonly part: (from: number, to: number) => string;
 }
 
-export function drawWeeks({ x, w, h, words }: Stage, data: ForecastData, now: number, text: WeeksWords): void {
-  const { periods } = data;
+export function drawWeeks(
+  { x, w, h, words }: Stage,
+  data: ForecastData,
+  chosen: number,
+  text: WeeksWords,
+): void {
   const small = w < 500;
+  const [from, to] = windowOf(data.periods.length, chosen, w);
+  const periods = data.periods.slice(from, to);
+  const now = chosen - from;
   const left = small ? 40 : 52;
   const base = h - 78;
   const top = 30;
   const main = periods.map(mainRange);
-  const most = Math.max(...periods.map((one, i) => Math.max(main[i]?.high ?? 0, -(main[i]?.low ?? 0), Math.abs(one.result))));
+  // The scale is that of all periods, so that it stays when another part is shown.
+  const most = data.periods.reduce((largest, one) => {
+    const { low, high } = mainRange(one);
+    return Math.max(largest, high, -low, Math.abs(one.result));
+  }, 0);
   const end = Math.ceil(most * 106) / 100;
   const X = (i: number) => left + 8 + (i / Math.max(1, periods.length - 1)) * (w - left - 18);
   const Y = (value: number) => top + ((end - value) / (2 * end)) * (base - top);
@@ -70,7 +94,7 @@ export function drawWeeks({ x, w, h, words }: Stage, data: ForecastData, now: nu
   x.fillRect(left, Y(0) - 0.5, w - left, 1.5);
   x.fillRect(X(now) - 1, 28, 2, base - 22);
   x.fillRect(X(now) - 1, h - 54, 2, 24);
-  const r = small ? 2.6 : 4.2;
+  const r = small ? 2.6 : 4;
   periods.forEach((period, i) => {
     const a = X(i);
     const b = Y(period.result);
@@ -91,7 +115,7 @@ export function drawWeeks({ x, w, h, words }: Stage, data: ForecastData, now: nu
   });
   ball(x, X(now), Y(periods[now]?.result ?? 0), small ? 6 : 8);
   const row = h - 42;
-  const s = small ? 3.4 : 6;
+  const s = small ? 3.4 : 5.4;
   periods.forEach((period, i) => {
     const a = X(i);
     if (period.opinion === "none") {
@@ -116,12 +140,20 @@ export function drawWeeks({ x, w, h, words }: Stage, data: ForecastData, now: nu
     ...[-step, 0, step].map((value) => ({ x: left - 6, anchor: 1, y: Y(value) - 9, text: text.pct(value) })),
     !small && { x: left + 8, y: 6, text: text.legendRange },
     { x: left + 8, y: h - 70, text: text.which },
+    periods.length < data.periods.length && {
+      x: w - 8,
+      anchor: 1,
+      y: small ? h - 22 : h - 70,
+      text: text.part(data.first + from, data.first + to - 1),
+    },
     !small && { x: left + 8, y: h - 22, text: text.legendOpinion },
   ]);
 }
 
 export interface KeptWords {
   readonly part: (share: number) => string;
+  /** With one more digit, so that 87.6 does not look like 88. */
+  readonly exact: (share: number) => string;
   readonly promised: string;
   /** For calm, usual, stormy and all weeks. */
   readonly names: readonly string[];
@@ -136,7 +168,7 @@ export function drawKept({ x, w, h, words }: Stage, rows: readonly Coverage[], t
   const X = (share: number) => left + ((share - low) / (1 - low)) * (w - left - 16);
   x.clearRect(0, 0, w, h);
   x.fillStyle = DAWN;
-  x.fillRect(X(0.88), 24, X(0.92) - X(0.88), h - 54);
+  x.fillRect(X(GOAL.low), 24, X(GOAL.high) - X(GOAL.low), h - 54);
   x.fillStyle = INK;
   x.fillRect(X(0.9) - 1, 24, 2, h - 54);
   x.fillRect(left, h - 30, w - left, 2);
@@ -153,8 +185,17 @@ export function drawKept({ x, w, h, words }: Stage, rows: readonly Coverage[], t
     const name = text.names[i] ?? "";
     const isLess = share < 0.9;
     tags.push(
-      { x: 0, y: y - (wide ? 9 : 17), text: wide ? name : name.replace(" ", "\n") },
-      { x: X(share) + (isLess ? -16 : 16), anchor: isLess ? 1 : 0, y: y - 9, text: text.part(share) },
+      {
+        x: 0,
+        y: y - (wide ? 9 : 17),
+        text: wide ? name : name.replace(" ", "\n"),
+      },
+      {
+        x: X(share) + (isLess ? -16 : 16),
+        anchor: isLess ? 1 : 0,
+        y: y - 9,
+        text: text.exact(share),
+      },
     );
   });
   const marks = [];

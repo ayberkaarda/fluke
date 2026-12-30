@@ -5,7 +5,7 @@ const kept = (count: number) => keptOf({ regime: "all", promised: 0.9, kept: cou
 const answers = (right: number, answered: number) => ({ answered, right });
 
 test("the promise is kept from 88 to 92 in 100 and not beyond", () => {
-  expect([874, 876, 900, 924, 926].map(kept)).toEqual(["under", "in", "in", "in", "over"]);
+  expect([879, 880, 900, 920, 921].map(kept)).toEqual(["under", "in", "in", "in", "over"]);
   expect(keptOf({ regime: "calm", promised: 0.9, kept: 0, periods: 0 })).toBeNull();
 });
 
@@ -22,13 +22,14 @@ test("the headline about the direction follows the opinions", () => {
   expect(wayOf(answers(500, 800), 1000)).toBe("often");
 });
 
-test("silence helps only if the difference is clear", () => {
+test("a difference between the weeks with and without an opinion is only told if it is clear", () => {
   const forced = answers(517, 1000);
-  expect(silenceOf(answers(140, 224), forced)).toBe("helps");
+  expect(silenceOf(answers(140, 224), forced)).toBe("more");
   expect(silenceOf(answers(118, 224), forced)).toBe("unclear");
-  expect(silenceOf(answers(90, 224), forced)).toBe("hurts");
+  expect(silenceOf(answers(90, 224), forced)).toBe("less");
   expect(silenceOf(answers(0, 0), forced)).toBe("always");
   expect(silenceOf(forced, forced)).toBe("never");
   // Numbers that cannot belong together lead to no claim.
-  expect(silenceOf(answers(200, 224), answers(100, 1000))).toBe("unclear");
+  expect(silenceOf(answers(200, 224), answers(100, 1000))).toBe("unknown");
+  expect(silenceOf(answers(140, 224), undefined)).toBe("unknown");
 });
