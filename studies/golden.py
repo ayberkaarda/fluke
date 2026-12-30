@@ -16,7 +16,7 @@ from typing import Any, Final
 
 import numpy as np
 
-from fluke.compiled import Floats
+from fluke.compiled import Floats, thread_limit
 from fluke.data import tables
 from fluke.data.bars import Bars, Market, Origin
 from fluke.data.checks import guess_calendar, inspect, moment
@@ -373,7 +373,10 @@ def _leak_report(report: LeakReport) -> Json:
 def studies() -> Json:
     """Whole studies: several questions one after the other, all with the same ledger."""
     skill = lab_world("clusters", 0, 1500, 1000, ("momentum", 5, 4.0))
-    more = lab_world("clusters", 1, 1500, 1000, ("momentum", 5, 2.0))
+    strong, weak = (
+        lab_world("clusters", seed, 756, 150, ("momentum", 5, sharpe))
+        for seed, sharpe in ((0, 6.0), (1, 4.0))
+    )
     luck = lab_world("random-walk", 4, 756, 504)
     other = lab_world("heavy-tails", 5, 756, 504)
     short = lab_world("random-walk", 6, 400, 200)
@@ -402,9 +405,9 @@ def studies() -> Json:
             (luck, grid()[:3], COSTS, True),
         ],
         "new data of two markets": [
-            (skill, momentum[:3], CHEAP, True),
-            (more, momentum[:3], CHEAP, True),
-            (skill, momentum[3:6], CHEAP, False),
+            (strong, momentum[:3], CHEAP, True),
+            (weak, momentum[:3], CHEAP, True),
+            (strong, momentum[3:6], CHEAP, False),
         ],
         "other costs in between": [
             (luck, coins(20, hold=2, seed=1), COSTS, False),
@@ -532,7 +535,7 @@ def recipe(kind: str, seed: int, rows: int) -> Floats:
             case "jumps":
                 new = last * (1 + move) * (1 if v > 0.01 else 300 if v < 0.005 else 1 / 300)
             case "turns":
-                new = 101.0 if t % 2 else 100.0
+                new = last * (1.01 if t % 2 else 0.99)
             case "trend":
                 new = last * (1.002 + move)
             case "flat":
@@ -571,7 +574,7 @@ def _file(made: Json) -> tuple[Market, int]:
 class _Dice:
     """Draws questions. What is common in practice comes often, and the limits come, too."""
 
-    def __init__(self, seed: int) -> None:
+    def __init__(self, *seed: int) -> None:
         self._random = np.random.default_rng(seed)
 
     def among(self, first: int, last: int) -> int:
@@ -631,38 +634,54 @@ class _Dice:
         return world
 
 
-def random_studies() -> Json:
-    """A few hundred questions that nobody has chosen."""
-    dice = _Dice(5)
-    found = []
-    for _ in range(130):
-        given = [dice.market() for _ in range(dice.among(1, 2))]
-        made = [
-            _file(one) if "kind" in one else (make(one), one["searchReturns"] + 1) for one in given
-        ]
-        audits: list[Json] = []
-        with tempfile.TemporaryDirectory() as folder:
-            ledger = Ledger.new(Path(folder) / "study.ledger")
-            for _ in range(dice.among(1, 4)):
-                number = dice.among(0, len(given) - 1)
-                whole, old = made[number]
-                rules, costs, opens = dice.rules(old), dice.costs(), dice.chance(0.6)
-                prices = dataclasses.replace(whole, bars=whole.bars[:old], truth=None)
-                final = whole if opens and _is_enough(whole, prices) else None
-                try:
-                    verdict = audit(
-                        prices, LabRules.of(rules), CostModel(**costs), ledger, final=final
-                    )
-                except ValueError as error:
-                    # The package has no answer if a leaking rule earns the same at every bar.
-                    if "do not vary" not in str(error):
-                        raise
-                    break
-                question = {"market": number, "rules": rules, "costs": costs, "openFinal": opens}
-                answer = {**_short(verdict), "trials": ledger.trials()}
-                audits.append({**question, "answer": answer})
-        found.append({"markets": given, "audits": audits})
-    return found
+RANDOM: Final = 130
+"""Random studies in the file."""
+
+
+def random_studies(count: int = RANDOM) -> Json:
+    """A few hundred questions that nobody has chosen, but for the first one.
+
+    Every study has a seed of its own, so the first ones can be made without the others.
+    """
+    with thread_limit(1):  # See `code`.
+        return [_same_at_every_bar(), *(_random_study(_Dice(5, i)) for i in range(1, count))]
+
+
+def _same_at_every_bar() -> Json:
+    """A rule that peeks earns the same at every bar, which leaves no Sharpe ratio."""
+    peek = {"family": "momentum", "bars": 1, "peek": True}
+    return _short_study([{"kind": "turns", "seed": 0, "rows": 1000}], [(0, [peek], CHEAP, True)])
+
+
+def _random_study(dice: _Dice) -> Json:
+    given = [dice.market() for _ in range(dice.among(1, 2))]
+    questions = []
+    for _ in range(dice.among(1, 4)):
+        number = dice.among(0, len(given) - 1)
+        known_bars = _source(given[number])[1]
+        questions.append((number, dice.rules(known_bars), dice.costs(), dice.chance(0.6)))
+    return _short_study(given, questions)
+
+
+def _source(given: Json) -> tuple[Market, int]:
+    """A made-up market or a file, and how many of its bars are old."""
+    return _file(given) if "kind" in given else (make(given), given["searchReturns"] + 1)
+
+
+def _short_study(given: list[Json], questions: list[tuple[int, list[Rule], Json, bool]]) -> Json:
+    made = [_source(one) for one in given]
+    audits: list[Json] = []
+    with tempfile.TemporaryDirectory() as folder:
+        ledger = Ledger.new(Path(folder) / "study.ledger")
+        for number, rules, costs, opens in questions:
+            whole, old = made[number]
+            prices = dataclasses.replace(whole, bars=whole.bars[:old], truth=None)
+            final = whole if opens and _is_enough(whole, prices) else None
+            verdict = audit(prices, LabRules.of(rules), CostModel(**costs), ledger, final=final)
+            question = {"market": number, "rules": rules, "costs": costs, "openFinal": opens}
+            answer = {**_short(verdict), "trials": ledger.trials()}
+            audits.append({**question, "answer": answer})
+    return {"markets": given, "audits": audits}
 
 
 def _short(verdict: Verdict) -> Json:
@@ -772,8 +791,13 @@ FILES: Final[dict[str, Callable[[], Json]]] = {
 
 
 def code(name: str) -> str:
-    """The content of one file, with one line for each question."""
-    cases = plain(FILES[name]())
+    """The content of one file, with one line for each question.
+
+    The questions are small. Many threads would mostly wait for each other, most of all on a busy
+    computer, and the answers are the same.
+    """
+    with thread_limit(1):
+        cases = plain(FILES[name]())
     if isinstance(cases, dict):
         return json.dumps(cases) + "\n"
     return "[\n" + ",\n".join(json.dumps(case) for case in cases) + "\n]\n"
