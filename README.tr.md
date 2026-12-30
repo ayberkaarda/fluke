@@ -164,9 +164,9 @@ Dosya tarayıcıda okunur, hiçbir yere gönderilmez. Son bölüm sen açana kad
 
 ### Tahmin
 
-<!-- TODO(forecast-screenshot): put docs/screenshots/tr/13-forecast.png here once lab/public/data/forecast.json is on main, with a caption that names what the ranges held and that the model is no better than "always up" in this market. Then remove the sentence below. -->
+Haftalık barlardan oluşan yapay bir piyasa. Tohumu, hiçbir sonuç görülmeden belirlendi. Aralıklar söz verilenden biraz daha seyrek tuttu: 1.000 haftada 900 yerine 882, 950 yerine 927 kez. Yönde model, hep "yukarı" demekten iyi değil: Her hafta cevaba zorlanınca 512 kez haklı çıktı, hep "yukarı" demek ise 516 kez tuttu. 258 haftada görüşü vardı, 138'i doğru çıktı.
 
-*Bu sayfanın resmi, veri dosyasıyla birlikte gelecek.*
+![Tahmin sayfası şunu söylüyor: Ne kadar, neredeyse. Ne yöne, yazı turaya karşı belirgin bir üstünlük yok. Altta aralıklar, gerçekleşenler ve sakin, olağan, fırtınalı haftalarda ne kadarının tuttuğu](docs/screenshots/tr/13-forecast.png)
 
 ### Çizgilerle yarış
 
@@ -329,20 +329,25 @@ Birinci sonuç, bunu birinin kazanabileceği anlamına gelmez: O yıllarda işle
 ## Testler
 
 ```sh
-just check      # aşağıdaki dördü. CI bunlara güvenlik taramalarını ekler
-just python     # paketin biçimi, lint, tipler ve testler
+just check      # golden dışında aşağıdakilerin hepsi, sırayla
+just lint       # paketin biçimi, lint ve tipleri
+just tests      # paketin testleri
 just bounds     # aynı testler, derlenmiş kodda sınır denetimiyle
 just lab        # laboratuvarın tipleri, lint, birim testleri ve derlemesi
 just e2e        # derlenmiş laboratuvar, Chromium ve Firefox'ta, penceresiz, gerçek motorla
-just golden     # tarayıcı motorunun bütün cevaplarını yeniden hesaplar, dakikalar sürer, check içinde yok
+just site       # yayımlanacak site: dosyaları, tahmini, iki dili, ağ olmadan da
+just golden     # tarayıcı motorunun bütün cevaplarını yeniden hesaplar, dakikalar sürer
 ```
+
+`just python`, `lint` ile `tests` demektir. Python testleri üç süreçte çalışır. Sayıyı `FLUKE_WORKERS` ile değiştirirsin.
 
 Testler başka şeylerin yanında şunlara da bakar: 1 ve 12 iş parçacığı aynı bitleri veriyor mu, 60 basamakla hesaplayan sade bir Python motoru aynı sonucu buluyor mu, makalelerdeki örnekler tutuyor mu, projenin herhangi bir metni tavsiye veriyor mu?
 
 ## CI
 
-- **python:** biçim, lint, tipler, testler ve sınır denetimleri, Linux ve Windows'ta.
-- **lab:** tipler, lint, birim testleri, derleme ve axe ile tarayıcı testleri, Linux ve Windows'ta.
+- **python:** yan yana üç iş, `lint`, `tests` ve `bounds`. Her biri Linux ve Windows'ta.
+- **lab:** tipler, lint, birim testleri ve derleme, Linux ve Windows'ta.
+- **browser:** axe ile tarayıcı testleri ve sitenin yayımlanacak hâline bir bakış, Linux ve Windows'ta.
 - **supply-chain:** bütün geçmişte sızmış anahtarlar, bilinen açıklar, riskli ayarlar.
 - **pages:** bütün kontroller geçince main dalındaki laboratuvarı GitHub Pages'e koyar.
 - **release:** sürüm etiketi gelince her şeyi yeniden derler, paketleri iki sistemde dener ve bir insanın yayımlayacağı bir taslak hazırlar.

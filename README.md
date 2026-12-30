@@ -162,9 +162,9 @@ The file is read in the browser and sent nowhere. The last part stays closed unt
 
 ### Forecast
 
-<!-- TODO(forecast-screenshot): put docs/screenshots/en/13-forecast.png here once lab/public/data/forecast.json is on main, with a caption that names what the ranges held and that the model is no better than "always up" in this market. Then remove the sentence below. -->
+One made-up market of weekly bars, whose seed was fixed before anything was seen. The ranges held a little less often than promised: 882 of 1,000 weeks instead of 900, and 927 instead of 950. For the direction the model is no better than always saying "up": forced to answer every week it was right 512 times, and "up" was right 516 times. It had an opinion in 258 weeks, and 138 of them were right.
 
-*The picture of this page follows together with its data file.*
+![The forecast page says: how far, almost; which way, no clear advantage over a coin. Below, the ranges with what happened, and what they held in calm, usual and stormy weeks](docs/screenshots/en/13-forecast.png)
 
 ### The race as lines
 
@@ -327,20 +327,25 @@ The early verdict does not mean that anybody could have earned this. Trading cos
 ## Running tests
 
 ```sh
-just check      # the next four; CI adds the scanners
-just python     # format, lint, types and tests of the package
+just check      # all parts below except golden, one after the other
+just lint       # format, lint and types of the package
+just tests      # tests of the package
 just bounds     # the same tests with bounds checks in the compiled code
 just lab        # types, lint, unit tests and build of the lab
 just e2e        # the built lab in Chromium and Firefox, headless, with the real engine
-just golden     # compute all answers for the browser engine anew; takes minutes, not in check
+just site       # the site as it is published: its files, its forecast, both languages, also without a network
+just golden     # compute all answers for the browser engine anew; takes minutes
 ```
+
+`just python` is `lint` and `tests` together. The Python tests run in three processes; `FLUKE_WORKERS` sets another number.
 
 Among other things the tests check that 1 and 12 threads give the same bits, that a second engine in plain Python with 60 digits agrees, that worked examples of the papers come out, and that no text of the project gives a recommendation.
 
 ## CI
 
-- **python:** format, lint, types, tests and bounds checks, on Linux and Windows.
-- **lab:** types, lint, unit tests, build, and the browser tests with axe, on Linux and Windows.
+- **python:** three jobs side by side, `lint`, `tests` and `bounds`, each on Linux and Windows.
+- **lab:** types, lint, unit tests and build, on Linux and Windows.
+- **browser:** the browser tests with axe, and a look at the site as it is published, on Linux and Windows.
 - **supply-chain:** secrets in the whole history, known vulnerabilities, risky settings.
 - **pages:** puts the lab of the main branch on GitHub Pages after all checks have passed.
 - **release:** builds everything again for a version tag, tries the packages on both systems, and makes a draft that a person publishes.
