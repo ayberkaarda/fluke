@@ -44,9 +44,14 @@ This ends where the page ends. Whoever loads it again starts with an empty list,
 
 ## How the two engines are compared
 
-`studies/golden.py` asks the Python package questions and writes them to `golden` with the answers: random numbers, five worlds, 43 rules in each of them, positions of any size, a total loss before and in the new data, the tests, the detector, the new data, whole studies with several questions to one ledger, and CSV files. Beside these chosen questions there are 309 random ones in 130 studies, half about made-up worlds and half about files with ties, flat stretches, jumps and very few rows. Each study gets an engine of its own, as in a page that was just loaded. The browser engine has to give the same answers. This runs in Node.js, and in Chromium and Firefox with the built and minified code. Whole studies go through the worker, like those of the page. On the other side, a Python test fails if the files are not what the package would write now.
+`studies/golden.py` asks the Python package questions and writes them to `golden` with the answers: random numbers, five worlds, 43 rules in each of them, positions of any size, a total loss before and in the new data, the tests, the detector, the new data, whole studies with several questions to one ledger, and CSV files. Beside these chosen questions there are 323 random ones in 130 studies, half about made-up worlds and half about files with ties, flat stretches, jumps and very few rows. Each study gets an engine of its own, as in a page that was just loaded. The browser engine has to give the same answers. This runs in Node.js, and in Chromium and Firefox with the built and minified code. Whole studies go through the worker, like those of the page. On the other side, a Python test fails if the files are not what the package would write now.
 
-Commands: `uv run python -m studies.golden` writes the files, `just e2e` compares.
+| Command | What it does | In `just check` and CI |
+|---|---|---|
+| `just lab`, `just e2e` | the browser engine answers every question of every file, in Node.js and in both browsers | all of it |
+| `just python`, `just bounds` | the package answers the chosen questions and the first 8 of the 130 random studies again | all of it |
+| `just golden` | the package answers everything again, which takes minutes | no. Run it after a change to the package that may change a result |
+| `uv run python -m studies.golden` | writes the files | no |
 
 **To the last bit** the same are:
 
