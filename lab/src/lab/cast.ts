@@ -9,6 +9,8 @@ import type { Coverage, ForecastData } from "../engine/api.ts";
 export const GOAL = { low: 0.88, high: 0.92 } as const;
 /** A difference that luck alone shows in one of twenty cases, asked in one direction. */
 const CLEAR = 1.645;
+/** The same, asked in both directions. */
+const CLEAR_BOTH = 1.96;
 
 export type Kept = "in" | "under" | "over";
 
@@ -16,6 +18,47 @@ export function keptOf({ kept, periods }: Coverage): Kept | null {
   if (periods === 0) return null;
   const share = kept / periods;
   return share < GOAL.low ? "under" : share > GOAL.high ? "over" : "in";
+}
+
+/** How far a promise was missed, in standard errors. Below 0 it was kept too seldom. */
+function missOf({ promised, kept, periods }: Coverage): number {
+  const error = Math.sqrt(periods * promised * (1 - promised));
+  return error === 0 ? 0 : (kept - periods * promised) / error;
+}
+
+export type Direction = "under" | "over" | "both";
+
+export interface HowFar {
+  readonly answer: Kept | "almost" | "unknown";
+  /** The promises over all periods that were clearly missed. Null if there is none. */
+  readonly missed: { readonly direction: Direction; readonly worst: Coverage } | null;
+  /** The kinds of periods in which 90 in 100 misses the goal. */
+  readonly apart: readonly Coverage[];
+}
+
+/**
+ * The answer to "how far". The range of 90 in 100 over all periods has to reach the goal, or the
+ * answer says in which direction it does not. A plain yes also needs that no promise over all
+ * periods, at any level, is 1.96 standard errors or more away, and that no kind of period misses
+ * the goal. If only that is wrong, the answer is "almost". docs/methods/models.md has this rule, too.
+ */
+export function howFar(coverage: readonly Coverage[]): HowFar {
+  const isMain = ({ promised }: Coverage) => Math.abs(promised - 0.9) < 1e-9;
+  const all = coverage.filter(({ regime }) => regime === "all");
+  const missed = all.filter((one) => Math.abs(missOf(one)) >= CLEAR_BOTH);
+  const worst = missed.toSorted((a, b) => Math.abs(missOf(b)) - Math.abs(missOf(a)))[0];
+  const under = missed.filter((one) => missOf(one) < 0).length;
+  const apart = coverage.filter((one) => one.regime !== "all" && isMain(one) && !["in", null].includes(keptOf(one)));
+  const main = all.find(isMain);
+  const kept = (main === undefined ? null : keptOf(main)) ?? "unknown";
+  return {
+    answer: kept === "in" && (worst !== undefined || apart.length > 0) ? "almost" : kept,
+    missed:
+      worst === undefined
+        ? null
+        : { direction: under === missed.length ? "under" : under === 0 ? "over" : "both", worst },
+    apart,
+  };
 }
 
 type Answers = ForecastData["opinions"];

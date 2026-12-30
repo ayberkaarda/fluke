@@ -3,7 +3,7 @@ import { Chart } from "../charts/Chart.tsx";
 import { drawKept, drawSilence, drawWeeks, isOutside, mainRange, wasRight } from "../charts/forecast.ts";
 import type { Stage } from "../charts/stage.ts";
 import type { Coverage, ForecastData, ForecastPeriod } from "../engine/api.ts";
-import { keptOf, restOf, silenceOf, wayOf } from "../lab/cast.ts";
+import { howFar, restOf, silenceOf, wayOf } from "../lab/cast.ts";
 import { useAddress, useAsk, usePage, useWords, type Words } from "../lab/context.tsx";
 import { whole } from "../lab/route.ts";
 import { Title } from "../parts/Frame.tsx";
@@ -55,11 +55,10 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
   const weeksInAll = data.alwaysUp.answered;
   const forced = data.abstention.find((one) => one.answered === weeksInAll);
   const spoken = data.opinions;
-  const kept = total === undefined ? null : keptOf(total);
+  const { answer, missed, apart } = useMemo(() => howFar(data.coverage), [data]);
   const way = wayOf(spoken, weeksInAll);
   const rest = forced === undefined ? null : restOf(spoken, forced);
   const silent = silenceOf(spoken, forced);
-  const apart = rows.filter((row) => row.regime !== "all" && !["in", null].includes(keptOf(row)));
 
   const weeks = useCallback(
     (stage: Stage) => {
@@ -106,7 +105,7 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
         <section className="wrap stage">
           <div className="say">
             <Title>
-              {t(`cast.far.${kept ?? "unknown"}`)} <br />
+              {t(`cast.far.${answer}`)} <br />
               {t(`cast.way.${way}`)}
             </Title>
             <p className="cap">{t("cast.legend")}</p>
@@ -184,7 +183,12 @@ function Forecast({ data, query }: { readonly data: ForecastData; readonly query
           <section>
             <h2>{t("cast.does")}</h2>
             <p>
-              {t(`cast.all.${kept ?? "unknown"}`)}{" "}
+              {answer === "almost" && missed !== null
+                ? t(`cast.almost.${missed.direction}`, {
+                    k: num(missed.worst.kept),
+                    n: num(Math.round(missed.worst.promised * missed.worst.periods)),
+                  })
+                : t(`cast.all.${answer === "almost" ? "in" : answer}`)}{" "}
               {apart.length > 0 && `${t("cast.apart", { list: apart.map(named).join(", ") })} `}
               {t("cast.goal")}
             </p>
