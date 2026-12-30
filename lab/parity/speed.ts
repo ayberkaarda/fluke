@@ -39,10 +39,13 @@ for (const kind of [chromium, firefox]) {
       const { id: market } = await time("start and make a market", () => engine.makeMarket(world));
       const study = await engine.openStudy();
       await time("race of 1,000 rules over 1,260 returns", () => engine.race({ study, market, rules: race, costs, month: 21 }));
-      const own = await engine.openStudy();
-      await time("verdict on 84 rules", () => engine.audit({ study: own, market, rules: builder.slice(0, 84), costs, openFinal: true }));
-      await time("verdict on the best of 1,000 rules", async () =>
-        engine.audit({ study: await engine.openStudy(), market, rules: race, costs, openFinal: true }));
+      // The race counts in its bars, so each verdict gets others.
+      const another = async (seed: number) =>
+        ({ study: await engine.openStudy(), market: (await engine.makeMarket({ ...world, seed })).id });
+      const [first, second] = [await another(2), await another(3)];
+      await time("verdict on 84 rules", () => engine.audit({ ...first, rules: builder.slice(0, 84), costs, openFinal: true }));
+      await time("verdict on the best of 1,000 rules", () =>
+        engine.audit({ ...second, rules: race, costs, openFinal: true }));
       await time("luck of 84 rules in 1,000 markets", () => engine.luck({ market, rules: builder.slice(0, 84), costs, worlds: 1000, period: "search" }));
       await time("one more rule", () => engine.luck({ market, rules: builder.slice(0, 85), costs, worlds: 1000, period: "search" }));
       await time("luck of all 224 settings", () => engine.luck({ market, rules: builder, costs, worlds: 1000, period: "search" }));

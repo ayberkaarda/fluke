@@ -1,5 +1,6 @@
 /** The shape of the files in `golden`, which `studies/golden.py` writes. */
 import type { Costs, HonestRule, Metrics, Rule, World } from "../src/engine/api.ts";
+import type { Recipe } from "./recipe.ts";
 
 type Row = readonly number[];
 
@@ -78,6 +79,16 @@ export interface Golden {
     readonly value: number;
   }[];
   readonly studies: readonly { readonly name: string; readonly audits: readonly GoldenAudit[] }[];
+  readonly "random-studies": readonly {
+    readonly markets: readonly (World | Recipe)[];
+    readonly audits: readonly {
+      readonly market: number;
+      readonly rules: readonly Rule[];
+      readonly costs: Costs;
+      readonly openFinal: boolean;
+      readonly answer: ShortAnswer;
+    }[];
+  }[];
   readonly files: readonly {
     readonly name: string;
     readonly text: string;
@@ -94,6 +105,19 @@ export interface GoldenAudit {
   readonly costs: Costs;
   readonly openFinal: boolean;
   readonly answer: { readonly verdict: GoldenVerdict; readonly trials: number };
+}
+
+export interface ShortAnswer {
+  readonly trials: number;
+  readonly reason?: string;
+  readonly conclusion?: string;
+  readonly variant?: number;
+  readonly methods?: readonly (readonly [string, number])[];
+  /** What each step leaves, as an annual Sharpe ratio. */
+  readonly after: readonly (number | null)[];
+  readonly effectiveTrials?: number;
+  /** The share of the new data that was known, and how often some were opened before. */
+  readonly final?: readonly [number | null, number | null];
 }
 
 export interface GoldenVerdict {
