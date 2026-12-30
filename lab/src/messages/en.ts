@@ -88,7 +88,7 @@ export const en = {
   "rule.3.many": "Try often enough, and luck alone finds something this good.",
   "rule.3.few": "Even with {n} settings, luck alone hardly ever gets this far.",
   "count.peek":
-    "{c} tries count here, from {s} settings: the same setting with and without the future is two tries.",
+    "{c} tries count here: the same setting with and without the future is two tries.",
   "count.before": "{c} tries count here, more than on this page: these prices were tried before.",
   "count.same": "{c} tries count here: settings with the same decisions are one try.",
   "judged.other": "Only the best of all tries after costs is judged: {name}. You had chosen {mine}.",
@@ -236,7 +236,7 @@ export const en = {
   "build.all": "All 224 settings are tried",
   "build.0": "{p} in three years",
   "build.0.own": "{p} on the old data",
-  "build.0.best": "The best of {n} settings. Without costs, before any check.",
+  "build.0.best": "The best of {n} tries. Without costs, before any check.",
   "build.0.text": "Without costs, before any check.",
   "build.busy": "Calculating this setting.",
   "build.1.leak": "It knew tomorrow’s price",

@@ -68,7 +68,7 @@ export function countText(view: StudyView, seen: number, { t, num }: Words): str
   if (trials === null || settings === undefined || trials === settings) return null;
   const c = num(trials);
   if (trials > seen) return t("count.before", { c });
-  return trials > settings ? t("count.peek", { c, s: num(settings) }) : t("count.same", { c });
+  return trials > settings ? t("count.peek", { c }) : t("count.same", { c });
 }
 
 /** The return that stands on the axis of the pile at this step. */

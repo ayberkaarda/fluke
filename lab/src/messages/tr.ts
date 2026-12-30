@@ -87,7 +87,7 @@ export const tr: Messages = {
   "rule.3.many": "Yeterince çok denersen, bu kadar iyisini şans tek başına bulur.",
   "rule.3.few": "{n} ayarla bile şans tek başına buraya neredeyse hiç varamıyor.",
   "count.peek":
-    "Burada {s} ayardan {c} deneme sayılıyor: Aynı ayar, geleceği görerek ve görmeden iki denemedir.",
+    "Burada {c} deneme sayılıyor: Aynı ayar, geleceği görerek ve görmeden iki denemedir.",
   "count.before":
     "Burada {c} deneme sayılıyor, bu sayfadakinden fazla: Bu fiyatlarda daha önce de deneme yapıldı.",
   "count.same": "Burada {c} deneme sayılıyor: Aynı kararları veren ayarlar tek denemedir.",
@@ -233,7 +233,7 @@ export const tr: Messages = {
   "build.all": "224 ayarın hepsi denendi",
   "build.0": "Üç yılda {p}",
   "build.0.own": "Eski veride {p}",
-  "build.0.best": "{n} ayarın en iyisi. Maliyetsiz, kontrollerden önce.",
+  "build.0.best": "{n} denemenin en iyisi. Maliyetsiz, kontrollerden önce.",
   "build.0.text": "Maliyetsiz, kontrollerden önce.",
   "build.busy": "Bu ayar hesaplanıyor.",
   "build.1.leak": "Yarının fiyatını biliyordu",
