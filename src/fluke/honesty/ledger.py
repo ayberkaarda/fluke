@@ -118,6 +118,7 @@ class Ledger:
         "_outcomes",
         "_path",
         "_seen",
+        "_unfinished",
     )
 
     def __init__(self, path: Path) -> None:
@@ -132,6 +133,7 @@ class Ledger:
         self._measured: dict[str, dict[str, set[bytes]]] = {}
         self._openings: list[tuple[int, datetime]] = []
         self._outcomes: list[FinalOutcome] = []
+        self._unfinished: dict[int, tuple[tuple[str, str], Opening]] = {}
         self._refresh()
 
     @classmethod
@@ -212,13 +214,30 @@ class Ledger:
         return self._write(market, market_key, about, b"".join(new), data=data)[0]
 
     def open_final(
-        self, *, market: str, market_key: str, strategy: str, variant: int, marks: Marks
+        self,
+        *,
+        market: str,
+        market_key: str,
+        strategy: str,
+        variant: int,
+        marks: Marks,
+        plan: str = "",
     ) -> Opening:
         """Note that the final period is looked at now. This is no new trial.
 
         `marks` are the ones of the final bars. When this returns, the entry is on the disk.
+
+        `plan` is a checksum of everything that decides about the result: the code and settings of
+        the strategy, its signals in the search, and the costs. If the same plan was opened in the
+        same bars before and never came to an outcome, the program was stopped on the way. Nobody
+        has seen a result, and the same one would come out, so the old opening goes on.
         """
-        about = {"strategy": strategy, "variant": variant, "final": True}
+        with self._lock:
+            self._refresh()
+            for stated, opening in self._unfinished.values():
+                if plan and stated == (market_key, plan):
+                    return opening
+        about = {"strategy": strategy, "variant": variant, "final": True, "plan": plan}
         entry, written, known = self._write(market, market_key, about, b"", marks=marks)
         with self._lock:
             earlier = sum(number < entry.number for number, _ in self._openings)
@@ -278,7 +297,9 @@ class Ledger:
             connection.execute("BEGIN IMMEDIATE")
             self._read(connection)
             if marks is not None:
-                known = self._known(marks) if "final" in about else 0.0
+                if "final" in about:
+                    known = self._known(marks)
+                    about = {**about, "known": known}
                 if "final" in about or market_key not in self._seen:
                     every, kept = _thinned(marks)
                     about, data = {**about, "every": every}, kept.astype("<u8").tobytes()
@@ -439,11 +460,17 @@ class Ledger:
         if "every" in about:
             self._marks.append((about["every"], np.frombuffer(data, dtype="<u8")))
         if "final" in about:
-            self._openings.append((number, datetime.fromisoformat(about["written"])))
+            written = datetime.fromisoformat(about["written"])
+            if about.get("plan"):
+                entry = Entry(number, digest.hex())
+                opening = Opening(entry, written, len(self._openings), about["known"])
+                self._unfinished[number] = ((market, about["plan"]), opening)
+            self._openings.append((number, written))
         if "opening" in about:
             opened = datetime.fromisoformat(about["opened"])
             outcome = FinalOutcome((market, about["trial"]), opened, about["value"])
             self._outcomes.append(outcome)
+            self._unfinished.pop(about["opening"], None)
         self._last, self._digest = number, digest
         self._digests.append(digest.hex())
 

@@ -42,3 +42,6 @@ Small choices that are cheap to reverse. Larger ones are in [docs/adr](adr).
 | 2026-12-30 | `fluke data french` needs `--accept-terms` | Nobody should agree to terms without knowing it |
 | 2026-12-30 | The command line speaks English only, the lab English and Turkish | The command line is for developers |
 | 2026-12-30 | PyArrow writes the Parquet files directly | It keeps the facts about a market inside the file. Polars is for the tables of the studies |
+| 2026-12-30 | `fluke study` runs the studies of the repository, which are not in the package | They need the tests and their designs, and a result belongs to a commit |
+| 2026-12-30 | `fluke race` has a ledger of its own that is thrown away | A coin is no idea of the user, and 1,000 of them would only weaken a study |
+| 2026-12-30 | The study on real returns ends in one verdict for each period, on the best of all rules in all portfolios | Whoever tries everything keeps the best, so this is the one to judge |
