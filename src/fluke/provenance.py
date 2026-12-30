@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict
 if sys.platform == "win32":
     import winreg
 
-PACKAGES = ("numpy", "numba", "scipy")
+PACKAGES = ("fluke", "numpy", "numba", "scipy")
 
 
 class Provenance(BaseModel):
@@ -25,7 +25,7 @@ class Provenance(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     commit: str | None
-    """Hash of the checked-out commit, or None outside a repository."""
+    """Hash of the checked-out commit of Fluke, or None if it was installed from a package."""
     modified: bool
     """True if tracked files differ from the commit."""
     system: str
@@ -40,7 +40,10 @@ def _git(*arguments: str) -> str | None:
     if executable is None:
         return None
     result = subprocess.run(  # noqa: S603 - fixed program, arguments from this module only
-        [executable, *arguments], capture_output=True, text=True, check=False
+        [executable, "-C", str(Path(__file__).parent), *arguments],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     return result.stdout.strip() if result.returncode == 0 else None
 
@@ -60,9 +63,11 @@ def _processor() -> str:
 
 def collect() -> Provenance:
     """Describe the current commit, machine and versions."""
+    # An installed package may lie inside of a repository that has nothing to do with it.
+    ours = _git("ls-files", "--error-unmatch", Path(__file__).name) is not None
     return Provenance(
-        commit=_git("rev-parse", "HEAD"),
-        modified=bool(_git("status", "--porcelain", "--untracked-files=no")),
+        commit=_git("rev-parse", "HEAD") if ours else None,
+        modified=ours and bool(_git("status", "--porcelain", "--untracked-files=no")),
         system=f"{platform.system()} {platform.release()}",
         processor=_processor(),
         logical_processors=os.cpu_count() or 1,
