@@ -404,12 +404,21 @@ def forecast_ways(
     judged = report.judged
     count = judged.stop - judged.start
     typer.echo(f"{prices.name}: {count} judged bars, {report.results.trials} trials")
-    typer.echo("Right answers among those given, and the share of bars with an answer:")
-    for answer, right, answered in zip(
-        report.answers, report.right(), report.answered(), strict=True
+    typer.echo(
+        "Right answers among those for bars that moved, and the share of all judged bars with"
+    )
+    typer.echo("an answer. The last word is what it says about the bar after the last one:")
+    words = {1: "up", -1: "down", 0: "no opinion"}
+    for answer, right, answered, last in zip(
+        report.answers, report.right(), report.answered(), report.signals[:, -1], strict=True
     ):
-        told = f"{right:.1%} of {answered:.1%}" if answered else "never answered"
-        typer.echo(f"  {answer}: {told}")
+        told = f"{right:.1%} right, {answered:.1%} answered" if answered else "never answered"
+        typer.echo(f"  {answer}: {told}, {words[int(last)]}")
+    if report.chance is not None:
+        low, high = (float(end[-1]) for end in report.chance)
+        typer.echo(
+            f"Chance of a rise after the boosted trees, if the price moves: {low:.0%} to {high:.0%}"
+        )
 
 
 def _opened(ledger: Path) -> Ledger:

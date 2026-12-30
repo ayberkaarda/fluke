@@ -240,14 +240,16 @@ def test_forecasts_are_compared_with_baselines(tmp_path: Path) -> None:
     sizes = run("forecast", "volatility", *given)
     assert sizes.exit_code == 0, sizes.output
     assert "195 judged bars, 5 trials" in sizes.output
-    assert re.search(r"HAR regression: [+-]\d\.\d{4}, \d+\.\d%", sizes.output)
+    assert re.search(r"adapted HAR regression: [+-]\d\.\d{4}, \d+\.\d%", sizes.output)
     assert re.search(r"90%: up to \d+\.\d\d% to each side", sizes.output)
     costs = ("--fee", "0.001", "--spread", "0", "--slippage", "0")
     ways = run("forecast", "direction", *given, *costs)
     assert ways.exit_code == 0, ways.output
     # Two ways that say the same at every bar are one trial, so there can be less than 12.
     assert re.search(r"199 judged bars, (9|10|11|12) trials", ways.output)
-    assert re.search(r"always up: \d+\.\d% of 100\.0%", ways.output)
+    assert re.search(r"always up: \d+\.\d% right, 100\.0% answered, up\n", ways.output)
+    assert re.search(r"boosted trees with abstention: .*, (up|down|no opinion)\n", ways.output)
+    assert re.search(r"if the price moves: \d+% to \d+%", ways.output)
 
 
 def test_too_few_bars_for_a_forecast_are_an_error(tmp_path: Path) -> None:
