@@ -10,10 +10,15 @@ const COLUMNS = ["open", "high", "low", "close", "volume"] as const;
 const TIME_NAMES = ["time", "date", "datetime", "timestamp", "open time", "open_time"];
 const NUMBER = /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]{1,3})?$/;
 const EPOCH = /^[0-9]{9,16}$/;
-/** Milliseconds in one unit of a time that has so many digits. */
-const UNITS = new Map([[9, 1000], [10, 1000], [12, 1], [13, 1], [15, 0.001], [16, 0.001]]);
+/** How many of the units of a time with so many digits are a second. */
+const UNITS = new Map([[9, 1], [10, 1], [12, 1000], [13, 1000], [15, 1e6], [16, 1e6]]);
+/** The first and the last moment that Python can write down. */
+const FIRST = -62_135_596_800_000;
+const LAST = 253_402_300_800_000;
+/** Empty lines after which the work may be stopped. */
+const EMPTY = 10_000;
 const MOMENT =
-  /^([0-9]{4})(?:-([0-9]{2})-([0-9]{2})|([0-9]{2})([0-9]{2}))(?:[T ]([0-9]{2})(?::?([0-9]{2})(?::?([0-9]{2})(?:[.,]([0-9]+))?)?)?(?:(Z)|([+-])([0-9]{2}):?([0-9]{2})?)?)?$/;
+  /^([0-9]{4})(?:-([0-9]{2})-([0-9]{2})|([0-9]{2})([0-9]{2}))(?:[T ]([0-9]{2})(?:(:?)([0-9]{2})(?:\7([0-9]{2})(?:[.,]([0-9]+))?)?)?(?:(Z)|([+-])([0-9]{2}):?([0-9]{2})?)?)?$/;
 const MIN_PRICE = 1e-100;
 const MAX = 1e100;
 const MAX_MOVE = 1000;
@@ -109,8 +114,9 @@ interface Row {
   readonly values: string[];
 }
 
-/** The records with the number of their last line. Empty lines are left out. */
-function* records(text: string, separator: string, problems: Problems): Generator<Row> {
+/** The records with the number of their last line. Empty lines are left out, but if there are many,
+ * a null comes now and then. */
+function* records(text: string, separator: string, problems: Problems): Generator<Row | null> {
   const breaks = /\r\n|\r|\n/g;
   let values: string[] = [];
   let value = "";
@@ -146,7 +152,7 @@ function* records(text: string, separator: string, problems: Problems): Generato
       if (to === inner ? values.length || state !== "start" : inner > from) {
         values.push(value.trim());
         yield { line, values };
-      }
+      } else if (line % EMPTY === 0) yield null;
       values = [];
       value = "";
       state = "start";
@@ -185,20 +191,21 @@ function placesOf({ line, values }: Row, problems: Problems): Map<string, number
 /** Milliseconds since 1970, or NaN. A time without a zone is read as UTC. */
 export function timeOf(value: string): number {
   const unit = EPOCH.test(value) ? UNITS.get(value.length) : undefined;
-  if (unit !== undefined) return Number(value) * unit;
+  if (unit !== undefined) return unit === 1 ? Number(value) * 1000 : Number(value) / (unit / 1000);
   const found = MOMENT.exec(value);
   if (!found) return NaN;
   const number = (i: number): number => Number(found[i] ?? 0);
   const [year, month, day] = [number(1), number(2) || number(4), number(3) || number(5)];
-  const [hour, minute, second] = [number(6), number(7), number(8)];
-  const [zoneHour, zoneMinute] = [number(12), number(13)];
+  const [hour, minute, second] = [number(6), number(8), number(9)];
+  const [zoneHour, zoneMinute] = [number(13), number(14)];
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day);
   const exists = year >= 1 && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
   if (!exists || hour > 23 || minute > 59 || second > 59 || zoneHour > 23 || zoneMinute > 59) return NaN;
-  const part = Number(`0.${(found[9] ?? "0").slice(0, 6)}`) * 1000;
-  const zone = (zoneHour * 60 + zoneMinute) * 60_000 * (found[11] === "-" ? -1 : 1);
-  return date.getTime() + ((hour * 60 + minute) * 60 + second) * 1000 + part - zone;
+  const part = Number(`0.${(found[10] ?? "0").slice(0, 6)}`) * 1000;
+  const zone = (zoneHour * 60 + zoneMinute) * 60_000 * (found[12] === "-" ? -1 : 1);
+  const moment = date.getTime() + ((hour * 60 + minute) * 60 + second) * 1000 + part - zone;
+  return moment >= FIRST && moment < LAST ? moment : NaN;
 }
 
 interface Columns {
@@ -214,22 +221,31 @@ interface Columns {
 async function parse(content: Uint8Array, problems: Problems, pulse: Pulse): Promise<Table | null> {
   const text = decode(content, problems);
   const rows = records(text, separatorOf(text), problems);
-  const header = rows.next();
-  const head = header.done ? { line: 1, values: [] } : header.value;
-  const places = placesOf(head, problems);
+  let head = rows.next();
+  while (!head.done && head.value === null) {
+    await pulse.beat("reading", 0, LIMITS.csvRows);
+    head = rows.next();
+  }
+  const titles = head.done || !head.value ? { line: 1, values: [] } : head.value;
+  const places = placesOf(titles, problems);
   const table: Columns = { line: [], time: [], open: [], high: [], low: [], close: [], volume: [] };
   let count = 0;
-  for (const { line, values } of rows) {
+  for (const row of rows) {
+    if (!row) {
+      await pulse.beat("reading", count, LIMITS.csvRows);
+      continue;
+    }
+    const { line, values } = row;
     count++;
     if (count % 1000 === 0) await pulse.beat("reading", count, LIMITS.csvRows);
     if (count > LIMITS.csvRows) problems.stop(line, "too-many-rows", { number: LIMITS.csvRows });
-    if (values.length !== head.values.length) {
+    if (values.length !== titles.values.length) {
       problems.add(line, "wrong-number-of-values", { number: values.length });
       continue;
     }
     readRow(line, values, places, table, problems);
   }
-  if (count < 2) problems.stop(head.line, "too-few-rows");
+  if (count < 2) problems.stop(titles.line, "too-few-rows");
   return table.line.length < 2 ? null : build(table, problems);
 }
 
@@ -261,7 +277,9 @@ const isPrice = (value: number): boolean => value >= MIN_PRICE && value <= MAX;
 function build(table: Columns, problems: Problems): Table | null {
   const findings: Finding[] = [];
   const { line, time, open, high, low, close, volume } = table;
-  if (time[0]! > time.at(-1)!) {
+  // A line whose time cannot be read says nothing about the direction.
+  const known = time.filter((moment) => !Number.isNaN(moment));
+  if (known[0]! > known.at(-1)!) {
     for (const column of Object.values(table) as number[][]) column.reverse();
     findings.push({ kind: "reversed", time: time[0]! });
   }
