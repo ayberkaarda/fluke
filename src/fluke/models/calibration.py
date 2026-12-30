@@ -36,7 +36,7 @@ def adaptive_reach(errors: Floats, level: float, horizon: int, *, rate: float = 
 def _adaptive_reach(
     errors: Floats, level: float, horizon: int, rate: float, known: int, memory: int
 ) -> Floats:
-    """Conformal quantiles with the adaptation of Gibbs and Candes (2021), equation 2."""
+    """Conformal quantiles with the adaptation of Gibbs and Candes (2021)."""
     n = len(errors)
     reach = np.full(n, np.nan)
     last = np.empty(memory)
