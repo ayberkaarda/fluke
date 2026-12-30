@@ -108,6 +108,16 @@ Not counted are the numbers of trees that are tried within the past. This choice
 
 `forecast_weeks` in `fluke.models.weeks` gives everything that a page about one synthetic market of weekly bars needs: the ranges at all levels, the results, the opinions, what the ranges held in calm, usual and stormy weeks, and the right answers for each threshold. It learns for 700 weeks before the first week that counts. Every threshold is a trial in the ledger.
 
+The page answers "how far" by a rule, whatever the file says:
+
+| Answer | When |
+|---|---|
+| yes | over all weeks the ranges of 90 % held 88 to 92 %, no promise over all weeks is 1.96 standard errors or more away, and no kind of week misses 88 to 92 % |
+| almost | the ranges of 90 % reach the goal over all weeks, but one of the other two conditions fails. The page names the direction and the clearest miss, or the kinds of weeks |
+| less sure than it says, or too careful | over all weeks the ranges of 90 % held less than 88 % or more than 92 % |
+
+The standard error is the one of independent weeks. With four promises, a forecast without any fault gets "almost" more often than once in twenty. That is the side on which the page should err.
+
 ## Known weaknesses
 
 - The models see closing prices only. Highs, lows and volumes of real markets contain more about volatility; those of the synthetic markets contain nothing.
