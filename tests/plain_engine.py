@@ -12,6 +12,7 @@ from itertools import pairwise
 
 DIGITS = Context(prec=60, Emin=-(10**9), Emax=10**9)
 ROUNDING = Decimal("1e-14")
+RUIN = Decimal("1e-6")
 ZERO = Decimal(0)
 
 
@@ -58,7 +59,9 @@ def plain_backtest(
             traded.append(abs(position - before))
             charges.append(traded[-1] * price_of_trade)
             held.append(abs(position))
-            net.append(max(position * change[t] - charges[-1], Decimal(-1)))
+            net.append(position * change[t] - charges[-1])
+            if 1 + net[-1] <= RUIN:
+                net[-1] = Decimal(-1)
             capital.append(capital[-1] * (1 + net[-1]))
 
         year = Decimal(bars_per_year)

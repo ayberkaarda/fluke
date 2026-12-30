@@ -53,6 +53,14 @@ ALMOST_FLAT = from_closes(100, 100.0000001, 100.0000001)
 """The returns differ by 1e-9 only, and the double nearest to 1.000000001 is off by 1e-16."""
 
 
+def almost_lost(left: float) -> tuple[Market, Floats]:
+    """Long while the price falls to 1 % of itself and a fee of 1 % is due, then short."""
+    return from_closes(100, 1 + 100 * left, 1, 1), np.array([1.0, -1, -1, -1])
+
+
+ONE_PERCENT = CostModel(fee=0.01, spread=0, slippage=0)
+
+
 def same(left: Metrics, right: Metrics) -> None:
     for field in fields(Metrics):
         np.testing.assert_array_equal(getattr(left, field.name), getattr(right, field.name))
@@ -93,6 +101,10 @@ def test_the_last_signal_does_not_count() -> None:
 @given(cases(), costs, st.sampled_from([12.0, 252.0, 8766.0]))
 @example((ALMOST_FLAT, np.array([1.0, 0, 0])), CostModel(fee=0.00346, spread=0, slippage=0), 252.0)
 @example((ALMOST_FLAT, np.array([1.0, 0, 0])), CostModel(fee=0.01715, spread=0, slippage=0), 252.0)
+@example(almost_lost(0), ONE_PERCENT, 12.0)
+@example(almost_lost(9e-18), ONE_PERCENT, 12.0)
+@example(almost_lost(0.9e-6), ONE_PERCENT, 12.0)
+@example(almost_lost(1.1e-6), ONE_PERCENT, 12.0)
 def test_agrees_with_the_plain_engine(
     case: tuple[Market, Floats], costs: CostModel, bars_per_year: float
 ) -> None:
@@ -248,6 +260,19 @@ def test_all_is_lost_only_once() -> None:
     assert metrics.total_return[0] == -1
     assert metrics.max_drawdown[0] == 1
     assert metrics.exposure[0] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize(
+    ("left", "ruined"), [(0, True), (9e-18, True), (0.9e-6, True), (1.1e-6, False)]
+)
+def test_next_to_nothing_is_nothing(left: float, ruined: bool) -> None:
+    prices, signal = almost_lost(left)
+    # In exact numbers, something is left of the capital in the second case and not in the first.
+    exact = F(prices.bars.close[1]) / 100 - F(ONE_PERCENT.fee)
+    assert (exact > 0) == (left > 0)
+    metrics = backtest(prices, UnauditedSignals(signal), ONE_PERCENT).metrics
+    assert metrics.ruined[0] == ruined
+    assert (metrics.log_growth[0] == -math.inf) == ruined
 
 
 def test_agrees_with_fractions_on_paper() -> None:
