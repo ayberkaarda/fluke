@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Trebuchet MS", "Segoe UI", sans-serif;
+  --color-ink: #2e0f38;
+  --color-sun: #ffcb2e;
+  --color-mark: #b0005a;
+}
+
+@layer base {
+  html {
+    background: var(--color-sun);
+    color: var(--color-ink);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-mark);
+    outline-offset: 3px;
+  }
+}
