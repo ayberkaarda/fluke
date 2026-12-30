@@ -73,23 +73,38 @@ def _programs() -> list[str]:
 
 
 def run_all[J](
-    work: Callable[[J], object], jobs: Sequence[tuple[str, J]], output: Path, workers: int
+    work: Callable[[J], object],
+    jobs: Sequence[tuple[str, J]],
+    output: Path,
+    workers: int,
+    *,
+    fits: Callable[[J, object], bool],
 ) -> dict[str, object]:
     """Do every job that has no result in the file yet, and return all results by name.
 
-    `work` calls `wait_if_paused` now and then.
+    `work` calls `wait_if_paused` now and then. `fits` says whether a result in the file is
+    complete and belongs to the job. If not, the job is done again.
     """
+    given = dict(jobs)
+    if len(given) != len(jobs):
+        raise ValueError("Two jobs have the same name")
     done: dict[str, object] = {}
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         for line in output.read_text(encoding="utf-8").splitlines():
             try:
                 name, result = json.loads(line)
-            except ValueError:
+            except (ValueError, TypeError):
                 continue  # The last line, if the program was stopped while it wrote.
-            done[name] = result
-        output.write_text("".join(_line(*item) for item in done.items()), encoding="utf-8")
-    wanted = {name for name, _ in jobs}
+            if isinstance(name, str) and name in given and fits(given[name], result):
+                done[name] = result
+        # The old file stays until the new one is complete on the disk.
+        repaired = output.with_suffix(".new")
+        with repaired.open("w", encoding="utf-8") as file:
+            file.write("".join(_line(*item) for item in done.items()))
+            file.flush()
+            os.fsync(file.fileno())
+        repaired.replace(output)
     left = [(name, job) for name, job in jobs if name not in done]
     print(f"{len(jobs) - len(left)} of {len(jobs)} jobs are done", flush=True)  # noqa: T201
     # Set before the workers start, because the libraries read it when they are loaded.
@@ -108,6 +123,8 @@ def run_all[J](
             waiting = {pool.submit(work, job): name for name, job in left}
             for count, future in enumerate(as_completed(waiting), 1):
                 name, result = waiting[future], future.result()
+                if not fits(given[name], result):
+                    raise ValueError(f"The result of {name} does not fit its job")
                 done[name] = result
                 file.write(_line(name, result))
                 file.flush()
@@ -117,7 +134,7 @@ def run_all[J](
     finally:
         over.set()
         watcher.join()
-    return {name: result for name, result in done.items() if name in wanted}
+    return done
 
 
 def wait_if_paused() -> None:
