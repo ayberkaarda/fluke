@@ -14,19 +14,30 @@ from fluke.data.bars import Market
 from fluke.data.synthetic import Weather, World
 
 
+def _strength(world: World) -> float:
+    """What the planted signal adds to or takes from each return."""
+    if world.signal is None:
+        return 0.0
+    return world.signal.sharpe / math.sqrt(world.bars_per_year) * world.volatility
+
+
 def shocks(world: World, made: Market) -> Floats:
     """The returns without the part that the planted signal added. The first bar has none: 0."""
     returns = np.append(0.0, made.bars.returns())
     if world.signal is not None:
         assert made.truth is not None  # noqa: S101
         assert made.truth.signal is not None  # noqa: S101
-        strength = world.signal.sharpe / math.sqrt(world.bars_per_year) * world.volatility
-        returns[1:] -= strength * made.truth.signal[:-1]
+        returns[1:] -= _strength(world) * made.truth.signal[:-1]
     return returns
 
 
 def expected_squares(world: World, made: Market, horizon: int) -> Floats:
-    """What the mean of the next squared shocks will be, as well as it can be known at each bar."""
+    """What the mean of the next squared returns will be, as well as it can be known at each bar.
+
+    A planted signal adds its strength squared, whatever its sign. The noise to come is not known,
+    so nothing else is left of it on average.
+    """
+    planted = _strength(world) ** 2
     mean = world.volatility**2
     if world.weather is Weather.CLUSTERS:
         shock, memory = world.garch.shock, world.garch.memory
@@ -36,7 +47,7 @@ def expected_squares(world: World, made: Market, horizon: int) -> Floats:
             relative = 1 - shock - memory + shock * move**2 / mean + memory * relative
             ahead[t] = relative
         fade = float(np.mean((shock + memory) ** np.arange(horizon)))
-        return mean * (1 + (ahead - 1) * fade)
+        return planted + mean * (1 + (ahead - 1) * fade)
     if world.weather is Weather.REGIMES:
         r = world.regimes
         calm, storm = synthetic._regime_scales(world)
@@ -54,8 +65,8 @@ def expected_squares(world: World, made: Market, horizon: int) -> Floats:
             chances[t] = chance
         fade = float(np.mean((1 - to_storm - to_calm) ** np.arange(1, horizon + 1)))
         stormy = share + (chances - share) * fade
-        return calm**2 + stormy * (storm**2 - calm**2)
-    return np.full(len(made.bars), mean)
+        return planted + calm**2 + stormy * (storm**2 - calm**2)
+    return np.full(len(made.bars), planted + mean)
 
 
 def storms(world: World) -> Floats:
